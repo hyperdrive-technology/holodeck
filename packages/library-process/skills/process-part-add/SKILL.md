@@ -11,7 +11,7 @@ shading and outlines come from the runtime style layer, by material name.
 Nothing here knows about PLCs; a host binds signals to the part's params.
 
 Paths below are relative to the holodeck repo root. Run package commands from
-`packages/library-process` with Node 26.13.0 and pnpm 12.16.1 (build the
+`packages/library-process` with Node 26.14.0 and pnpm 12.16.1 (build the
 sibling `holodeck-sdk/ts` first, then `pnpm install --frozen-lockfile`).
 
 ## 0. Read first (five minutes, always)
