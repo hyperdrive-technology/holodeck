@@ -12,6 +12,7 @@
  */
 
 import { ISO_ENGINE_ID, ProcessEditor, type IsoMetrics } from '@holodeck/editor-2.5d-react';
+import { useIsoSimulation } from '@holodeck/library-discrete';
 import { useHotkeys } from '@tanstack/react-hotkeys';
 import { useQuery } from '@tanstack/react-query';
 import { EyeIcon, PencilRulerIcon, Redo2Icon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
@@ -40,7 +41,7 @@ import { describeSaveStatus } from '../features/save-status';
 import { hasUncommittedDraft } from '../features/fields';
 import { focusLibrarySearch } from '../features/StudioHotkeys';
 import { useDocumentSession } from '../features/use-document-session';
-import { ensurePlaygroundDocument, PLAYGROUND_TABS, playgroundProcessSample, playgroundStarter, type PlaygroundTab } from './playground-state';
+import { ensurePlaygroundDocument, PLAYGROUND_TABS, playgroundPackagingSample, playgroundProcessSample, playgroundStarter, type PlaygroundTab } from './playground-state';
 import { PLAYGROUND_DOCUMENT_ID } from './starter';
 import { connectionProblems, ViewerPanel } from './ViewerPanel';
 import { useMcpBridge } from './use-mcp-bridge';
@@ -230,7 +231,17 @@ function PlaygroundWorkspace({
   // resuming jumps straight to the current values.
   const [frozen, setFrozen] = useState<IsoMetrics | null>(null);
   const setPaused = useCallback((paused: boolean) => setFrozen(paused ? live.metrics : null), [live.metrics]);
-  const metrics = viewing && frozen ? frozen : live.metrics;
+  const liveMetrics = viewing && frozen ? frozen : live.metrics;
+  // Discrete parts simulate in the Viewer tab (docs/DISCRETE_SIM.md); the Edit tab shows the layout.
+  // Their own outputs (a photo-eye's `blocked`) are merged into what the canvas shows.
+  const sim = useIsoSimulation({
+    objects: doc.body.objects,
+    registry: host.registry,
+    metrics: live.metrics,
+    enabled: viewing,
+    onError: (error) => notify({ tone: 'error', title: 'The simulation could not start', details: [error instanceof Error ? error.message : String(error)] }),
+  });
+  const metrics = sim.world ? mergeFrozen(sim.metrics, frozen) : liveMetrics;
   const connections = doc.connections ?? [];
   const problems = connectionProblems(connections, live.statuses);
 
@@ -390,6 +401,7 @@ function PlaygroundWorkspace({
               mode={viewing ? 'run' : 'edit'}
               chrome="canvas"
               metrics={metrics}
+              sceneChildren={sim.layer}
               // No canvas shortcuts (Mod+Z, Delete...) behind a modal: they would change the working copy under it.
               keyboard={!rebuilding && !conflict && !resetOpen}
             />
@@ -413,7 +425,7 @@ function PlaygroundWorkspace({
         </main>
         {viewing ? (
           <SidePanel side="right" storageKey={INSPECTOR_WIDTH_KEY} bounds={INSPECTOR_BOUNDS} label="Live data" testId="viewer-side">
-            <ViewerPanel connections={connections} statuses={live.statuses} metrics={metrics} paused={frozen !== null} onPausedChange={setPaused} />
+            <ViewerPanel connections={connections} statuses={live.statuses} metrics={metrics} paused={frozen !== null} onPausedChange={setPaused} simulation={sim.world} />
           </SidePanel>
         ) : (
           <SidePanel side="right" storageKey={INSPECTOR_WIDTH_KEY} bounds={INSPECTOR_BOUNDS} label="Inspector" testId="inspector-panel">
@@ -440,8 +452,9 @@ function PlaygroundWorkspace({
           <DialogHeader>
             <DialogTitle>Reset the playground?</DialogTitle>
             <DialogDescription>
-              The scene, its connections and bindings go back to the starter, or to the process-parts sample (valves, a motor, a heat exchanger, a
-              transmitter and a cabinet on simulated data). Your changes and the undo history are discarded (export from the studio first to keep a
+              The scene, its connections and bindings go back to the starter, to the process-parts sample (valves, a motor, a heat exchanger, a
+              transmitter and a cabinet on simulated data), or to the packaging-line sample (conveyors, cartons, a photo-eye and a blade stop
+              simulated with physics). Your changes and the undo history are discarded (export from the studio first to keep a
               copy).
             </DialogDescription>
           </DialogHeader>
@@ -449,6 +462,17 @@ function PlaygroundWorkspace({
             <DialogClose asChild>
               <Button variant="outline">Cancel</Button>
             </DialogClose>
+            <Button
+              variant="outline"
+              data-testid="load-packaging-sample"
+              onClick={() => {
+                setResetOpen(false);
+                setFrozen(null);
+                session.replace(playgroundPackagingSample(host));
+              }}
+            >
+              Load the packaging-line sample
+            </Button>
             <Button
               variant="outline"
               data-testid="load-process-sample"
@@ -519,4 +543,16 @@ function PlaygroundWorkspace({
       ) : null}
     </div>
   );
+}
+
+/**
+ * While the simulation runs, the Viewer's Pause freezes the provider values
+ * (`frozen`) but the part outputs keep coming from the simulation, which has
+ * its own pause. Frozen host values win over the simulation's, as live ones do.
+ */
+function mergeFrozen(simMetrics: IsoMetrics, frozen: IsoMetrics | null): IsoMetrics {
+  if (!frozen) return simMetrics;
+  const out: IsoMetrics = { ...simMetrics };
+  for (const [id, values] of Object.entries(frozen)) out[id] = { ...simMetrics[id], ...values };
+  return out;
 }

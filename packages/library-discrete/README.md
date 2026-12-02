@@ -52,6 +52,11 @@ world.stepN(600);
 scene.read('pe1.blocked');
 ```
 
+In a React host, `useIsoSimulation({ objects, registry, metrics })` runs the scene's
+physics, registers it with the `holodeck.physics` provider and returns `metrics` (with each
+part's outputs merged in) and `layer` for `ProcessEditor`'s `sceneChildren`; the studio
+playground's Viewer and its `/render` route use it.
+
 Behaviour ideas come from the Open Industry Project (MIT, © Automation Standard LLC and
 Contributors); each port cites its source file in `src/physics-parts.ts`.
 

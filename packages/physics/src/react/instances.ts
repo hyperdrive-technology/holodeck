@@ -4,7 +4,7 @@
  * and colours.
  */
 
-import { BoxGeometry, BufferAttribute, Color, Matrix4, Quaternion, Vector3, type InstancedMesh } from 'three';
+import { BoxGeometry, BufferAttribute, Color, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry, type Material } from 'three';
 import { POSE_STRIDE } from '../world';
 
 /** Default carton colour (kraft cardboard). */
@@ -30,6 +30,30 @@ export function createCargoGeometry(): BoxGeometry {
   return geometry;
 }
 
+/**
+ * Drawn cartons are this much smaller (metres, per side) on X and Z than their
+ * colliders, so cartons queued face to face show a seam instead of merging
+ * into one block (instanced cartons carry no outline). Height is unchanged so
+ * they still sit on the deck.
+ */
+export const CARGO_VISUAL_INSET = 0.01;
+
+/**
+ * The cartons' instanced mesh, created WITH its per-instance colour attribute.
+ * `setColorAt` would otherwise add `instanceColor` only when the first carton
+ * appears, after the material was compiled without it, and the WebGPU
+ * renderer then ignores it (cartons drew white in the live playground while
+ * prerolled renders were right). Hidden from raycasts and never culled.
+ */
+export function createCargoMesh(geometry: BufferGeometry, material: Material, capacity: number): InstancedMesh {
+  const mesh = new InstancedMesh(geometry, material, capacity);
+  mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3).fill(1), 3);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.raycast = () => undefined;
+  return mesh;
+}
+
 const m = new Matrix4();
 const p = new Vector3();
 const q = new Quaternion();
@@ -53,11 +77,16 @@ export function writeCargoInstances(
     const o = i * POSE_STRIDE;
     p.set(poses[o]!, poses[o + 1]!, poses[o + 2]!);
     q.set(poses[o + 3]!, poses[o + 4]!, poses[o + 5]!, poses[o + 6]!);
-    s.set(poses[o + 7]!, poses[o + 8]!, poses[o + 9]!);
+    s.set(insetSide(poses[o + 7]!), poses[o + 8]!, insetSide(poses[o + 9]!));
     mesh.setMatrixAt(i, m.compose(p, q, s));
     mesh.setColorAt(i, c.set(colors[i] ?? fallback));
   }
   mesh.count = n;
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+
+/** A side shrunk by the visual inset, never below half its size (tiny cartons stay visible). */
+function insetSide(size: number): number {
+  return Math.max(size / 2, size - 2 * CARGO_VISUAL_INSET);
 }
