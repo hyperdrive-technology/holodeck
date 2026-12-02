@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: { index: 'src/index.ts', 'react/index': 'src/react/index.ts' },
+  entry: { index: 'src/index.ts', 'react/index': 'src/react/index.ts', 'holodeck-package': 'src/holodeck-package.ts' },
   format: ['esm'],
   outDir: 'dist',
   // tsup's dts worker sets `baseUrl`, which TypeScript 6 deprecates (TS5101); same fix as packages/mcp.

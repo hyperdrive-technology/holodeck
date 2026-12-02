@@ -19,6 +19,6 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src/**/*", "harness/**/*"],
+  "include": ["src/**/*", "harness/**/*", "holodeck.package.json"],
   "exclude": ["node_modules", "dist"]
 }
