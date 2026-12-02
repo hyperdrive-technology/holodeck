@@ -118,7 +118,7 @@ jobs:
         with:
           version: 12.16.1
 
-      # Node 26.13.0 (repo .node-version; every engines field is >=26.13.0).
+      # Node 26.14.0 (repo .node-version; every engines field is >=26.14.0).
       - uses: actions/setup-node@v4
         if: steps.scope.outputs.run == 'true'
         with:
