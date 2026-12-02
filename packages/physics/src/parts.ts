@@ -63,6 +63,8 @@ export interface PartBoxSpec {
   enabled?: boolean;
   /** A conveying surface (belt / roller deck) with this friction (`BELT_FRICTION`, `ROLLER_FRICTION`). */
   conveys?: { friction?: number };
+  /** Edge radius (`StaticBoxSpec.rounding`). */
+  rounding?: number;
 }
 
 export interface PartBuildContext {
@@ -376,6 +378,7 @@ export class PhysicsScene {
             friction: spec.friction,
             sensor: spec.sensor,
             enabled: spec.enabled,
+            rounding: spec.rounding,
           });
           if (spec.conveys) world.setSurface(id, { x: 0, y: 0, z: 0 }, spec.conveys.friction);
           boxes.set(name, id);

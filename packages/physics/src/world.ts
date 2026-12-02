@@ -81,6 +81,13 @@ export interface StaticBoxSpec {
   sensor?: boolean;
   /** Start disabled (e.g. a lowered blade). Default true. */
   enabled?: boolean;
+  /**
+   * Edge radius (m) inside the box's outer size: a rounded deck end lets cartons
+   * ride over the seam to a butted deck instead of catching its leading edge
+   * (the internal-edge "ghost contact" OIP removes with seam links in its Jolt
+   * fork, conveyorSeams.ts). Capped at a third of the smallest half extent.
+   */
+  rounding?: number;
 }
 
 /** A carton (dynamic box). Sizes are full extents in metres. */
@@ -313,7 +320,12 @@ export class SimWorld {
         .setTranslation(spec.position.x, spec.position.y, spec.position.z)
         .setRotation(yawQuat(spec.yaw ?? 0)),
     );
-    const desc = R.ColliderDesc.cuboid(spec.size.x / 2, spec.size.y / 2, spec.size.z / 2)
+    const hx = spec.size.x / 2;
+    const hy = spec.size.y / 2;
+    const hz = spec.size.z / 2;
+    const r = Math.max(0, Math.min(spec.rounding ?? 0, Math.min(hx, hy, hz) / 3));
+    const shape = r > 0 ? R.ColliderDesc.roundCuboid(hx - r, hy - r, hz - r, r) : R.ColliderDesc.cuboid(hx, hy, hz);
+    const desc = shape
       .setFriction(spec.friction ?? FLOOR_FRICTION)
       .setRestitution(spec.restitution ?? 0)
       .setSensor(spec.sensor ?? false)
@@ -614,6 +626,18 @@ export class SimWorld {
         jz *= budget / j;
       }
       if (jx !== 0 || jz !== 0) entry.body.applyImpulse({ x: jx, y: 0, z: jz }, true);
+      // Torsional friction: the deck's Rapier friction is 0, so nothing else
+      // resists a carton spinning about Y (a seam bump would leave it turning
+      // forever). Stop the yaw rate within the same Coulomb budget acting at a
+      // typical contact radius (a third of the footprint's half diagonal).
+      const wy = entry.body.angvel().y;
+      if (wy !== 0) {
+        const iy = entry.body.principalInertia().y;
+        const radius = Math.hypot(entry.size.x, entry.size.z) / 6;
+        const limit = budget * radius;
+        const tau = Math.max(-limit, Math.min(limit, -iy * wy));
+        entry.body.applyTorqueImpulse({ x: 0, y: tau, z: 0 }, true);
+      }
     }
   }
 

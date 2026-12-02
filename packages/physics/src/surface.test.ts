@@ -159,6 +159,44 @@ describe('conveying surface (OIP surface velocity, ported as a friction drive)',
   });
 });
 
+describe('seams and spin', () => {
+  it('a rounded deck keeps its outer size (carton rests at the same height)', async () => {
+    const world = await make({
+      setup: (w) => {
+        w.addStaticBox({ id: 'deck', size: { x: 4, y: 0.05, z: 0.6 }, position: { x: 0, y: DECK_TOP - 0.025, z: 0 }, rounding: 0.012 });
+        drop(w, 0);
+      },
+    });
+    world.stepN(60);
+    expect(world.getCargo('c1')!.position.y).toBeCloseTo(restY, 2);
+  });
+
+  it('rounded decks carry a carton over a butted seam', async () => {
+    // The square-edged stall needs the full conveyor geometry (guards, spawner drop);
+    // library-discrete's belt -> roller seam test pins that case.
+    const world = await make({
+      setup: (w) => {
+        for (const [id, x] of [['a', 2], ['b', 6]] as const) {
+          w.addStaticBox({ id, size: { x: 4, y: 0.05, z: 0.6 }, position: { x, y: DECK_TOP - 0.025, z: 0.5 }, rounding: 0.012 });
+          w.setSurface(id, { x: 0.5, y: 0, z: 0 });
+        }
+        w.spawnCargo({ size: CARTON, position: { x: 0.5, y: restY + 0.005, z: 0.5 } });
+      },
+    });
+    world.stepN(600);
+    expect(world.getCargo('c1')!.position.x).toBeGreaterThan(5);
+    expect(world.getCargo('c1')!.linvel.x).toBeCloseTo(0.5, 2);
+  });
+
+  it('a spinning carton on a surface stops turning (torsional friction)', async () => {
+    const world = await make({ setup: (w) => { belt(w, 'deck', -3, 6, 0); drop(w, 0); } });
+    world.stepN(10);
+    world.cargoBody('c1')!.setAngvel({ x: 0, y: 3, z: 0 }, true);
+    world.stepN(30);
+    expect(Math.abs(world.cargoBody('c1')!.angvel().y)).toBeLessThan(1e-3);
+  });
+});
+
 describe('beams and zones', () => {
   it('a beam across the belt sees a passing carton, and the distance to it', async () => {
     const world = await make({ setup: (w) => { belt(w); drop(w, 0); } });
