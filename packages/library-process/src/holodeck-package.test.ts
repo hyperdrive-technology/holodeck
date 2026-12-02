@@ -31,7 +31,7 @@ describe('process package contract', () => {
     expect(packageRoles(PROCESS_PACKAGE_MANIFEST)).toEqual(['library']);
     expect(npmPackage.name).toBe('@holodeck/library-process');
     expect(npmPackage.type).toBe('module');
-    expect(npmPackage.engines.node).toBe('>=26.13.0');
+    expect(npmPackage.engines.node).toBe('>=26.14.0');
     expect(npmPackage.exports['./holodeck-package'].import).toBe(`./${manifest.entry}`);
     expect(Object.keys(npmPackage.dependencies)).toEqual(['@holodeck/sdk']);
     expect(entry).toBe(processPackage);
