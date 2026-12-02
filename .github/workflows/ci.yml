@@ -186,13 +186,15 @@ jobs:
   #   library-process: shipped process GLBs and their node contract checked without
   #     Blender (the rebuild is blender-drift.yml); its tests also read
   #     blender/parts/process (catalogue guard) and docs/assets/process-catalog.md.
+  #   physics: the Rapier SimWorld (Node, WASM inlined); deterministic headless runs,
+  #     no browser (docs/DISCRETE_SIM.md).
   small-packages:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
-    name: flow-runtime, provider-http, library-cloud, library-process, provider-aws, assets-aws, scripts
+    name: flow-runtime, provider-http, library-cloud, library-process, provider-aws, assets-aws, physics, scripts
     runs-on: boat
     timeout-minutes: 30
     env:
-      PACKAGES: flow-runtime provider-http library-cloud library-process provider-aws assets-aws
+      PACKAGES: flow-runtime provider-http library-cloud library-process provider-aws assets-aws physics
       # None of these packages has render tests.
       HOLODECK_SKIP_RENDER_TESTS: '1'
     steps:
@@ -219,7 +221,7 @@ jobs:
           echo "Using holodeck-sdk ref: $ref"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      # All six packages run, or none. They have hidden test-time links that
+      # All seven packages run, or none. They have hidden test-time links that
       # package.json does not show: assets-aws tests import provider-aws
       # DEFAULT_PART_HINTS, library-cloud/library-process/assets-aws conformance tests
       # consume the editor-2.5d-react contracts, and library-process reads
@@ -271,6 +273,7 @@ jobs:
             holodeck/packages/library-process/pnpm-lock.yaml
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/assets-aws/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
 
       # Repo-level scripts (smoke-dist, vite-consumer-check helpers, ci-scope):
       # node:test, no install. Any change under scripts/ selects every package, so

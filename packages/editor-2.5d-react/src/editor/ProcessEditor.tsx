@@ -1,5 +1,5 @@
 import { HOLODECK_KINDS, type ContributionRegistry } from '@holodeck/sdk';
-import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { imageAspectsKey, sceneImageSrcs, subscribeImageAspects } from '../objects/image-aspect';
 import { initialIsoPose, rotatePose, toggleTopDown } from '../iso/pose';
 import type { IsoPlacement, IsoSceneFile } from '../iso/scene';
@@ -169,6 +169,15 @@ export interface ProcessEditorProps {
    * their own key handling can turn them off and use `editorRef.dispatch`.
    */
   keyboard?: boolean;
+  /**
+   * Extra R3F content rendered inside the canvas after the scene, in world
+   * coordinates (grid cell = 1 world unit, Y up). Hosts use it for layers the
+   * editor knows nothing about, e.g. `@holodeck/physics/react`'s
+   * `<PhysicsLayer>` drawing simulated cartons (docs/DISCRETE_SIM.md). Not
+   * pickable by the editor and not part of the document. A change of this
+   * node's identity counts as a new render revision.
+   */
+  sceneChildren?: ReactNode;
 }
 
 /** How many times `exportImage` restarts a capture that live data changed under (holodeck#159). */
@@ -194,6 +203,7 @@ export function ProcessEditor({
   onSelectionChange,
   editorRef,
   keyboard = true,
+  sceneChildren,
 }: ProcessEditorProps) {
   const registry = registryProp ?? getDefaultIsoRegistry();
   const registryVersion = useIsoRegistryVersion(registry);
@@ -350,7 +360,7 @@ export function ProcessEditor({
   // null. A fresh id per export is part of the revision, so every export waits
   // for a frame drawn with the editor overlays hidden, even two back to back.
   const [captureId, setCaptureId] = useState<number | null>(null);
-  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, view, holdRender, captureId]);
+  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, view, holdRender, captureId, sceneChildren]);
   const revisionRef = useRef(revision);
   revisionRef.current = revision;
   const [renderedRevision, setRenderedRevision] = useState<number | null>(null);
@@ -1048,6 +1058,7 @@ export function ProcessEditor({
                 onWaypointDragStart={(id, index) => dispatch({ type: 'link-drag-start', id, end: 'via', index })}
                 onWaypointRemove={(id, index) => dispatch({ type: 'waypoint-remove', id, index })}
               />
+              {sceneChildren}
             </ProcessSceneView>
             </div>
           </div>
