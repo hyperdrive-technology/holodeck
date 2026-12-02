@@ -14,25 +14,34 @@ describe('discrete package contract', () => {
     expect(validateHolodeckPackageManifest(manifest)).toEqual([]);
     expect(manifest.id).toBe('holodeck.discrete');
     expect(manifest.version).toBe(npmPackage.version);
-    expect(manifest.contributes).toEqual(['holodeck.iso.part', PHYSICS_PART_KIND]);
+    expect(manifest.contributes).toEqual(['holodeck.iso.part', 'holodeck.iso.animator', PHYSICS_PART_KIND]);
+    expect(manifest.assets).toBe('assets');
+    expect(npmPackage.files).toEqual(expect.arrayContaining(['assets/**/*', 'THIRD_PARTY_NOTICES.md']));
     expect(npmPackage.exports['./holodeck-package'].import).toBe(`./${manifest.entry}`);
     expect(entry).toBe(discretePackage);
-    expect(checkExtensionMatchesManifest(DISCRETE_PACKAGE_MANIFEST, createDiscreteExtension())).toEqual([]);
+    expect(checkExtensionMatchesManifest(DISCRETE_PACKAGE_MANIFEST, createDiscreteExtension({ assetUrl: (p) => p }))).toEqual([]);
     expect(main.discretePackage).toBe(discretePackage);
   });
 
   it('installs into a host: iso parts at once, physics parts once a host registers the physics kind', async () => {
     const host = new HolodeckHost({ name: 'test' });
     host.registerEngine(engine);
-    const report = await host.installPackage(manifest, entry);
+    const report = await host.installPackage(manifest, entry, { manifestUrl: 'https://assets.example.test/discrete/holodeck.package.json' });
     expect(report.unresolvedEngines).toEqual(['holodeck.physics']);
-    expect(host.registry.list('holodeck.iso.part').map((p) => (p as { id: string }).id)).toHaveLength(6);
+    const parts = host.registry.list<{ id: string; model?: string }>('holodeck.iso.part');
+    expect(parts).toHaveLength(9);
+    expect(parts.filter((p) => p.model).map((p) => p.model)).toEqual([
+      'https://assets.example.test/discrete/assets/models/oip/six-axis-robot.glb',
+      'https://assets.example.test/discrete/assets/models/oip/gantry.glb',
+      'https://assets.example.test/discrete/assets/models/oip/agv.glb',
+    ]);
+    expect(host.registry.list<{ id: string }>('holodeck.iso.animator').map((a) => a.id)).toEqual(['discrete:joint', 'discrete:slide']);
     host.registry.registerKind(PHYSICS_PART_KIND_DEF);
-    expect(host.registry.list(PHYSICS_PART_KIND).map((p) => (p as { id: string }).id)).toEqual(
-      host.registry.list('holodeck.iso.part').map((p) => (p as { id: string }).id),
-    );
+    // The procedural parts simulate; the OIP models are static (no physics part).
+    expect(host.registry.list<{ id: string }>(PHYSICS_PART_KIND).map((p) => p.id)).toEqual(parts.filter((p) => !p.model).map((p) => p.id));
     await host.uninstallPackage(manifest.id);
     expect(host.registry.list('holodeck.iso.part')).toHaveLength(0);
+    expect(host.registry.list('holodeck.iso.animator')).toHaveLength(0);
     expect(host.registry.list(PHYSICS_PART_KIND)).toHaveLength(0);
   });
 });

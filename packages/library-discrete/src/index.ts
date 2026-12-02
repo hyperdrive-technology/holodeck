@@ -43,3 +43,5 @@ export { proceduralComponent, visualKey } from './components';
 export { BUTT_TOLERANCE, OPPOSED_DOT, SNAP_RADIUS, buttedEnds, snapConveyor, type SnapResult } from './snap';
 export { DISCRETE_PARAM_SPECS, createDiscreteScene, discreteParams, discretePhysicsPart } from './scene';
 export { DISCRETE_PACKAGE_MANIFEST, createDiscreteExtension, discretePackage } from './holodeck-package';
+export { DISCRETE_ANIMATORS, JOINT_ANIMATOR, SLIDE_ANIMATOR, clampToRange } from './animators';
+export { AGV, GANTRY, OIP_MODEL_CONTRACTS, SIX_AXIS_ROBOT, createOipParts, oipModelPath } from './oip-parts';

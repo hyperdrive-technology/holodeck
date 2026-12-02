@@ -36,7 +36,7 @@ type ModelContract = {
   anim: Record<string, AnimEntry>;
 };
 
-const MODELS = OIP_MODELS as Record<string, ModelContract>;
+const MODELS = OIP_MODELS as unknown as Record<string, ModelContract>;
 const dir = fileURLToPath(new URL('../assets/models/oip/', import.meta.url));
 /** Brief budget (docs/DISCRETE_SIM.md section 5): 400 KB and 20 000 triangles per GLB. */
 const MAX_BYTES = 400 * 1024;
@@ -90,7 +90,7 @@ const centre = (node: Object3D) => new Box3().setFromObject(node, true).getCente
 
 describe('catalogue guard', () => {
   it('every GLB in assets/models/oip has exactly one contract, and vice versa', () => {
-    const onDisk = readdirSync(dir).filter((n) => n.endsWith('.glb')).map((n) => n.slice(0, -4)).sort();
+    const onDisk = readdirSync(dir).filter((n: string) => n.endsWith(".glb")).map((n: string) => n.slice(0, -4)).sort();
     expect(Object.keys(MODELS).sort()).toEqual(onDisk);
     expect(onDisk).toEqual(['agv', 'gantry', 'six-axis-robot']);
   });
