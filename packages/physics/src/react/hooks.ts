@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { SimWorld, type SimStatus, type SimWorldOptions } from '../world';
 
-const IDLE: SimStatus = Object.freeze({ paused: true, generation: -1 });
+const IDLE: SimStatus = Object.freeze({ paused: true, generation: -1, manualSteps: 0 });
 const noSubscribe = () => () => {};
 
 /**

@@ -62,10 +62,17 @@ the world applies the belt's friction itself after each step: for every cargo bo
 v_t), |J| ≤ μ·N)` with `N` the contact's normal impulse from Rapier. This is Coulomb friction against a
 moving surface: a carton accelerates to belt speed, a stopped carton (blade stop) slips with force
 `μ·N`, and a queue builds line pressure. Defaults from OIP: belt μ 0.59, roller μ 0.42, carton 0.5.
+The same budget also damps a carton's yaw rate (torsional friction; the frictionless deck would
+otherwise let a seam bump leave it spinning). Deck boxes have 12 mm rounded edges: with square
+edges a carton caught the next deck's leading edge at a seam (internal-edge ghost contact, which
+OIP removes with seam links in its Jolt fork); `discrete-line.test.ts` pins the belt → roller case.
 
 **Signals out.** `ctx.output()` values are published by a local provider **`holodeck.physics`**
 (sources `<placementId>.<signal>`, read-only), registered by `@holodeck/physics/holodeck-package`.
-Parts display them through ordinary `bindings` (`connection` → `source`), the same contract core uses.
+Other parts and a PLC consume them through ordinary `bindings` (`connection` → `source`), the
+same contract core uses. A part's own outputs are also declared as display-only params
+(numbers `reading`, booleans `hidden`) so a host can show them on the part; output names never
+reuse an input name, so that display can never feed back into the simulation.
 
 ## 4. Determinism
 

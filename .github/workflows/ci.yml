@@ -360,7 +360,7 @@ jobs:
         run: |
           if ! command -v node >/dev/null; then echo "no node on the image yet: run"; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           node holodeck/scripts/ci-scope.mjs --cwd holodeck --event "$EVENT" --base "$BASE_SHA" --sdk-ref "$SDK_REF" \
-            --paths '^apps/studio/' --paths '^packages/(editor-2\.5d-react|provider-http|provider-aws|library-cloud|library-process|mcp)/' \
+            --paths '^apps/studio/' --paths '^packages/(editor-2\.5d-react|provider-http|provider-aws|library-cloud|library-process|physics|library-discrete|mcp)/' \
             --paths '^blender/(parts/)?[^/]+\.py$'
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
@@ -388,6 +388,8 @@ jobs:
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/library-cloud/pnpm-lock.yaml
             holodeck/packages/library-process/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
+            holodeck/packages/library-discrete/pnpm-lock.yaml
             holodeck/apps/studio/pnpm-lock.yaml
             holodeck/packages/mcp/pnpm-lock.yaml
 
@@ -412,6 +414,19 @@ jobs:
           for p in provider-http provider-aws library-cloud library-process; do
             (cd holodeck/packages/$p && pnpm install --frozen-lockfile && pnpm build)
           done
+
+      # Discrete parts (docs/DISCRETE_SIM.md): library-discrete renders through the BUILT
+      # editor (applyHolodeckStyle) and depends on @holodeck/physics (file: dep, copied at
+      # install), so it is checked here, after the editor build, with physics built first.
+      # physics' own full gate runs in small-packages.
+      - name: library-discrete (with physics built)
+        if: steps.scope.outputs.run == 'true'
+        working-directory: holodeck
+        env:
+          HOLODECK_SKIP_RENDER_TESTS: '1'
+        run: |
+          (cd packages/physics && pnpm install --frozen-lockfile && pnpm build)
+          scripts/ci-package.sh library-discrete
 
       - name: Install
         if: steps.scope.outputs.run == 'true'

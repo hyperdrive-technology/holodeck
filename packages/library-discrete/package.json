@@ -1,0 +1,58 @@
+{
+  "name": "@holodeck/library-discrete",
+  "version": "0.1.0",
+  "description": "Discrete-handling parts for holodeck.iso with Rapier physics: belt and roller conveyors, box spawner, despawner, photo-eye, blade stop",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./holodeck-package": { "types": "./dist/holodeck-package.d.ts", "import": "./dist/holodeck-package.js" },
+    "./holodeck.package.json": "./holodeck.package.json",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist/**/*", "holodeck.package.json", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "type-check": "tsc --noEmit",
+    "test": "vitest",
+    "prepublishOnly": "npm run build",
+    "smoke": "node ../../scripts/smoke-dist.mjs ."
+  },
+  "keywords": ["holodeck", "discrete", "conveyor", "physics", "packaging"],
+  "author": "Hyperdrive Technology",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hyperdrive-technology/holodeck.git",
+    "directory": "packages/library-discrete"
+  },
+  "dependencies": {
+    "@holodeck/physics": "file:../physics",
+    "@holodeck/sdk": "file:../../../holodeck-sdk/ts"
+  },
+  "peerDependencies": {
+    "@holodeck/editor-2.5d-react": "^0.1.0",
+    "@react-three/fiber": "^9.0.0",
+    "react": "^19.0.0",
+    "three": ">=0.170.0"
+  },
+  "devDependencies": {
+    "@holodeck/editor-2.5d-react": "file:../editor-2.5d-react",
+    "@react-three/fiber": "9.8.1",
+    "@types/node": "^26.0.0",
+    "@types/react": "^19.2.0",
+    "@types/three": "0.186.0",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "three": "0.186.1",
+    "tsup": "^8.5.1",
+    "typescript": "^6.0.0",
+    "vitest": "4.1.10"
+  },
+  "engines": { "node": ">=26.14.0" },
+  "packageManager": "pnpm@12.16.1",
+  "publishConfig": { "access": "public" }
+}
