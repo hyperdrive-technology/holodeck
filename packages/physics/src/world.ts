@@ -143,6 +143,8 @@ export interface SimStatus {
   paused: boolean;
   /** Bumps on every reset (a new scene build). */
   generation: number;
+  /** Bumps on every `stepOnce` (so a paused host re-renders after each manual step, holodeck#337). */
+  manualSteps: number;
 }
 
 interface CargoEntry {
@@ -180,7 +182,7 @@ export class SimWorld {
   private readonly beforeHooks: StepHook[] = [];
   private readonly afterHooks: StepHook[] = [];
   private readonly listeners = new Set<() => void>();
-  private status: SimStatus = { paused: false, generation: 0 };
+  private status: SimStatus = { paused: false, generation: 0, manualSteps: 0 };
   private disposed = false;
   private building = false;
 
@@ -226,12 +228,13 @@ export class SimWorld {
   step(): void {
     this.assertLive();
     if (this.building) throw new Error('SimWorld.step: cannot step from inside setup');
-    for (const hook of this.beforeHooks) hook(this);
+    // Iterate copies: a hook that unsubscribes itself must not make the next one miss this tick (holodeck#338).
+    for (const hook of [...this.beforeHooks]) hook(this);
     this.applySurfaceDrive();
     this.world.step();
     this.tickCount += 1;
     this.cullFallen();
-    for (const hook of this.afterHooks) hook(this);
+    for (const hook of [...this.afterHooks]) hook(this);
   }
 
   /** Run `n` ticks (headless harnesses, tests). */
@@ -264,10 +267,10 @@ export class SimWorld {
   stepOnce(): void {
     if (!this.status.paused) this.pause();
     this.step();
-    this.emit();
+    this.setStatus({ manualSteps: this.status.manualSteps + 1 });
   }
 
-  /** Free the world and rebuild it from `setup`. Keeps the paused state. */
+  /** Free the world and rebuild it from `setup`. Keeps the paused state. If `setup` throws, the world is disposed. */
   reset(): void {
     this.assertLive();
     this.teardown();
@@ -665,6 +668,11 @@ export class SimWorld {
       this.building = true;
       try {
         this.options.setup(this);
+      } catch (error) {
+        // Free the half-built Rapier world: the caller never gets an instance to dispose (holodeck#339).
+        this.teardown();
+        this.disposed = true;
+        throw error;
       } finally {
         this.building = false;
       }
@@ -690,7 +698,7 @@ export class SimWorld {
 
   private setStatus(patch: Partial<SimStatus>): void {
     const next = { ...this.status, ...patch };
-    if (next.paused === this.status.paused && next.generation === this.status.generation) return;
+    if (next.paused === this.status.paused && next.generation === this.status.generation && next.manualSteps === this.status.manualSteps) return;
     this.status = next;
     this.emit();
   }

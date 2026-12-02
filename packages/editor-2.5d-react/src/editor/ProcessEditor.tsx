@@ -175,7 +175,10 @@ export interface ProcessEditorProps {
    * editor knows nothing about, e.g. `@holodeck/physics/react`'s
    * `<PhysicsLayer>` drawing simulated cartons (docs/DISCRETE_SIM.md). Not
    * pickable by the editor and not part of the document. A change of this
-   * node's identity counts as a new render revision.
+   * node's identity counts as a new render revision, so memoise it (a host
+   * that re-creates it every render keeps the rendered signal pending).
+   * Motion inside it (a running simulation) never bumps the revision: pause
+   * it before `exportImage` so every tile shows the same moment (holodeck#335).
    */
   sceneChildren?: ReactNode;
 }

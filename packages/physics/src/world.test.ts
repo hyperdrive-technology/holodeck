@@ -104,7 +104,8 @@ describe('SimWorld: determinism', () => {
         w.spawnCargo({ size: CARTON, position: { x: -3, y: 1, z: 0 } });
       },
     });
-    expect(poseFingerprint(a.cargo)).not.toBe(poseFingerprint(b.cargo.slice(0, 3)) + 'x');
+    // Same three cartons, but the fourth one landing nearby changes nothing about them in 60 ticks,
+    // so compare whole scenes: different cargo lists, different fingerprints (holodeck#336).
     expect(poseFingerprint(b.cargo)).not.toBe(poseFingerprint(a.cargo));
   });
 });
@@ -137,6 +138,60 @@ describe('SimWorld: pause, step, reset', () => {
     expect(world.advance(FIXED_DT * 0.5)).toBe(0);
   });
 
+  it('each paused stepOnce gives subscribers a new status snapshot (useSyncExternalStore re-renders)', async () => {
+    const world = await make();
+    world.pause();
+    const a = world.getStatus();
+    world.stepOnce();
+    const b = world.getStatus();
+    world.stepOnce();
+    const c = world.getStatus();
+    expect(b).not.toBe(a);
+    expect(c).not.toBe(b);
+    expect([a.manualSteps, b.manualSteps, c.manualSteps]).toEqual([0, 1, 2]);
+  });
+
+  it('a hook that unsubscribes itself does not make the next hook miss the tick', async () => {
+    const world = await make();
+    const ran: string[] = [];
+    const offA = world.onBeforeStep(() => {
+      ran.push('a');
+      offA();
+    });
+    world.onBeforeStep(() => ran.push('b'));
+    const offC = world.onAfterStep(() => {
+      ran.push('c');
+      offC();
+    });
+    world.onAfterStep(() => ran.push('d'));
+    world.step();
+    world.step();
+    expect(ran).toEqual(['a', 'b', 'c', 'd', 'b', 'd']);
+  });
+
+  it('a setup that throws frees the half-built world (create rejects; a failed reset disposes)', async () => {
+    const rapier = (await make()).rapier;
+    const freed: number[] = [];
+    const original = rapier.World.prototype.free;
+    rapier.World.prototype.free = function free(this: InstanceType<typeof rapier.World>) {
+      freed.push(1);
+      return original.call(this);
+    };
+    try {
+      await expect(SimWorld.create({ setup: () => { throw new Error('bad scene'); } })).rejects.toThrow('bad scene');
+      expect(freed).toHaveLength(1);
+      let fail = false;
+      const world = new SimWorld(rapier, { setup: () => { if (fail) throw new Error('bad edit'); } });
+      fail = true;
+      expect(() => world.reset()).toThrow('bad edit');
+      expect(world.isDisposed).toBe(true);
+      expect(freed.length).toBeGreaterThanOrEqual(3); // create's world, the reset's old and new worlds
+      world.dispose(); // idempotent after a failed reset
+    } finally {
+      rapier.World.prototype.free = original;
+    }
+  });
+
   it('notifies subscribers on pause / resume / stepOnce / reset only', async () => {
     const world = await make({ setup: pileSetup });
     const seen: string[] = [];
@@ -149,7 +204,7 @@ describe('SimWorld: pause, step, reset', () => {
     world.resume();
     off();
     world.pause();
-    expect(seen).toEqual(['true:0', 'true:0', 'true:1', 'false:1']);
+    expect(seen).toEqual(['true:0', 'true:0', 'true:1', 'false:1']); // pause, stepOnce, reset, resume
   });
 
   it('reset rebuilds the scene and clears hooks, keeping the paused state', async () => {
