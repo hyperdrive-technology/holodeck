@@ -287,7 +287,6 @@ function OrbitRig({
     if (entering) place(from);
     releaseHold.current ??= tracker?.hold() ?? null;
     // Only a mode change starts an animation; orbit / pose are read live in useFrame.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   // The exit's hold ends once the orthographic camera is the default again.

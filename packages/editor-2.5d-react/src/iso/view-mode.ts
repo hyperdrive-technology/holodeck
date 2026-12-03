@@ -159,8 +159,8 @@ export function orbitDirection(orbit: { yaw: number; elevation: number }): Vecto
 /**
  * The orbit as an (orthographic) `IsoPose` with the same view direction.
  * The ortho pan / fit maths (pan.ts, fit.ts) take a pose; at the target's
- * depth a perspective camera has the same screen axes and scale, so those
- * functions are exact there for 3D too.
+ * depth a perspective camera has the same screen axes and scale, so they
+ * carry over to 3D (to first order away from the target).
  */
 export function orbitAsPose(orbit: OrbitPose): IsoPose {
   return { yaw: orbit.yaw, radius: Math.cos(orbit.elevation), height: Math.sin(orbit.elevation) };
@@ -191,7 +191,12 @@ export function perspectiveClip(distance: number): { near: number; far: number }
   return { near: Math.max(0.05, distance / 400), far: distance + 2000 };
 }
 
-/** Two-finger scroll / right-drag pan in 3D: moves the target on its own horizontal plane, exact at the target depth. */
+/**
+ * Two-finger scroll / right-drag pan in 3D: moves the target on its own
+ * horizontal plane. Sideways it is exact; up / down it changes the target's
+ * depth, so it is exact to first order, which is what a drag needs (deltas
+ * are flushed once per frame, a few px each).
+ */
 export function panOrbitTarget(target: Vector3Tuple, orbit: OrbitPose, zoom: number, dxPx: number, dyPx: number): Vector3Tuple {
   return panTarget(target, orbitAsPose(orbit), zoom, dxPx, dyPx);
 }

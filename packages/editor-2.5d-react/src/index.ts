@@ -5,7 +5,7 @@
  * by a scene JSON file.
  */
 
-export { IsoCanvas, IsoCanvas as HolodeckEditor25D } from './iso/IsoCanvas';
+export { IsoCanvas, IsoCanvas as HolodeckEditor25D, VIEW_MODE_LABELS } from './iso/IsoCanvas';
 export type { IsoCanvasProps, IsoCanvasProps as HolodeckEditor25DProps } from './iso/IsoCanvas';
 export { PROCESS_SNAPSHOT, PROCESS_SNAPSHOT_METRICS, ProcessLineSketch, processMetrics } from './iso/ProcessLineSketch';
 export { ProcessEditor } from './editor/ProcessEditor';
@@ -114,6 +114,24 @@ export {
   toggleTopDown,
 } from './iso/pose';
 export type { IsoPose } from './iso/pose';
+export {
+  dollyAtScreenPoint,
+  effectiveViewMode,
+  isViewMode,
+  ISO_ELEVATION,
+  MAX_ELEVATION,
+  MAX_ZOOM_3D,
+  MIN_ELEVATION,
+  ORBIT_FOV_DEG,
+  orbitDistance,
+  orbitFromPose,
+  poseFromOrbit,
+  pressGesture,
+  switchViewMode,
+  VIEW_MODES,
+  zoomForDistance,
+} from './iso/view-mode';
+export type { OrbitPose, PressGesture, ViewMode, ViewState } from './iso/view-mode';
 export { GRID_CELL_SIZE, gridToWorld, parseSceneFile, sceneBounds, worldToGrid } from './iso/scene';
 export type { IsoPlacement, IsoSceneFile, SceneFile, ScenePlacement } from './iso/scene';
 
