@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
-import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera } from 'three';
+import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera, type PerspectiveCamera } from 'three';
 import { HOLODECK_KINDS } from '@holodeck/sdk';
 import { Pipe } from '../../assets/process';
 import { PIPE_RADIUS, pipePose } from '../../assets/process/pipe-math';
@@ -633,12 +633,25 @@ function floorPoint(camera: Camera, size: { width: number; height: number }, px:
  * World units per CSS pixel of vertical screen motion. An orthographic
  * camera's zoom is px per world unit along its own axes; world +Y projects
  * onto screen-up by the camera up vector's Y (cos of the elevation angle,
- * ~0.816 for the true-isometric rig).
+ * ~0.816 for the true-isometric rig). A perspective camera (3D view) has no
+ * single scale: pass the view height and the point being dragged, and a
+ * small vertical step at that point is projected to measure it exactly.
  */
-export function heightPerPixel(camera: Camera): number {
-  const zoom = (camera as { zoom?: number }).zoom ?? 1;
+export function heightPerPixel(camera: Camera, viewHeight = 0, at?: Vector3): number {
   camera.updateMatrixWorld();
   const upY = camera.matrixWorld.elements[5];
+  if ((camera as PerspectiveCamera).isPerspectiveCamera && viewHeight > 0 && at) {
+    const step = 0.01;
+    const a = at.clone().project(camera);
+    const b = at.clone().setY(at.y + step).project(camera);
+    // NDC spans 2 units over the view height. Seen almost straight down a vertical step barely
+    // moves on screen; floor it like the ortho branch (5% of the scale at that depth).
+    const depth = Math.max(1e-3, -at.clone().applyMatrix4(camera.matrixWorldInverse).z);
+    const scale = viewHeight / (2 * depth * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360));
+    const pxPerUnitY = Math.max((Math.abs(b.y - a.y) * viewHeight) / 2 / step, 0.05 * scale);
+    return 1 / Math.max(1e-6, pxPerUnitY);
+  }
+  const zoom = (camera as { zoom?: number }).zoom ?? 1;
   return 1 / Math.max(1e-6, zoom * Math.max(0.05, Math.abs(upY)));
 }
 
@@ -684,7 +697,7 @@ function ResizeHandles({
         const hit = floorPoint(camera, size, event.clientX - rect.left, event.clientY - rect.top);
         if (hit) onMove(Math.hypot(hit.x - wx, hit.z - wz));
       } else {
-        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera));
+        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera, size.height, new Vector3(wx, g.value, wz)));
       }
     };
     const up = () => {

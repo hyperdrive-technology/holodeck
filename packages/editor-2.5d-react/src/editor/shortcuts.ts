@@ -50,6 +50,9 @@ export type ShortcutId =
   | 'view-rotate-left'
   | 'view-rotate-right'
   | 'toggle-2d'
+  | 'view-iso'
+  | 'view-2d'
+  | 'view-3d'
   | 'fit'
   | 'help';
 
@@ -95,7 +98,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'reroute', keys: ['R'], label: 'Reroute the selected pipe run', group: 'Arrange' },
   { id: 'view-rotate-left', keys: ['Q'], label: 'Rotate the view left', group: 'View' },
   { id: 'view-rotate-right', keys: ['E'], label: 'Rotate the view right', group: 'View' },
-  { id: 'toggle-2d', keys: ['X'], label: 'Toggle 2D / 2.5D', group: 'View' },
+  { id: 'toggle-2d', keys: ['X'], label: 'Toggle 2D / isometric', group: 'View' },
+  { id: 'view-iso', keys: ['1'], label: 'Isometric view', group: 'View' },
+  { id: 'view-2d', keys: ['2'], label: 'Top-down 2D view', group: 'View' },
+  { id: 'view-3d', keys: ['3'], label: '3D view (free camera)', group: 'View' },
   { id: 'fit', keys: ['F'], label: 'Fit the scene', group: 'View' },
   { id: 'help', keys: ['?'], label: 'Show / hide this help', group: 'View' },
 ];
@@ -109,7 +115,9 @@ export const POINTER_GESTURES: ReadonlyArray<{ keys: string; label: string }> = 
   { keys: 'Alt+Drag', label: 'Move parts without their pipes (detaches them)' },
   { keys: 'Esc while dragging', label: 'Cancel the move (everything goes back)' },
   { keys: 'Space+Drag', label: 'Pan' },
-  { keys: 'Wheel', label: 'Zoom' },
+  { keys: 'Wheel', label: 'Zoom (dolly towards the cursor in 3D)' },
+  { keys: 'Drag (3D view)', label: 'Orbit around the look-at point, on empty floor' },
+  { keys: 'Right-drag / Shift+Drag (3D view)', label: 'Pan' },
 ];
 
 interface Combo {

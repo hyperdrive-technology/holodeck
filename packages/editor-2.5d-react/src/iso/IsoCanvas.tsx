@@ -1,14 +1,18 @@
 /**
- * Orthographic 2.5D canvas: white floor, #EEE cell lines, #CCC section
- * lines, camera height fixed, 90° yaw snaps, and a 2D toggle.
+ * 2.5D canvas: white floor, #EEE cell lines, #CCC section lines, and three
+ * view modes (view-mode.ts): `iso` (orthographic, 90-degree yaw snaps), `2d`
+ * (orthographic, top-down) and `3d` (perspective camera the user orbits,
+ * pans and dollies). One orthographic and one perspective camera live for the
+ * canvas's lifetime; `ViewCameras` makes one of them R3F's default camera
+ * (raycasting, labels, export all read the default camera).
  */
 
-import { OrthographicCamera } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,7 +20,7 @@ import {
   type Ref,
 } from 'react';
 import { SceneCapture, type IsoCanvasCapture } from '../export/capture';
-import type { OrthographicCamera as OrthoCam, Vector3Tuple } from 'three';
+import { OrthographicCamera, PerspectiveCamera, type Vector3Tuple } from 'three';
 import type { WebGPURendererParameters } from 'three/webgpu';
 import type { ContributionRegistry } from '@holodeck/sdk';
 import { HolodeckStyleProvider } from '../../assets/process/style-context';
@@ -37,27 +41,81 @@ import { useViewPan } from './use-view-pan';
 import {
   initialIsoPose,
   lerpPose,
-  posePosition,
   rotatePose,
   toggleTopDown,
   type IsoPose,
 } from './pose';
+import {
+  clampZoomFor,
+  effectiveViewMode,
+  FLAT_FOV_DEG,
+  flatFrameForPose,
+  frameFromOffset,
+  lerpFrame,
+  orbitCameraPosition,
+  orbitDistance,
+  orbitFrame,
+  orbitFromPose,
+  ORBIT_FOV_DEG,
+  perspectiveClip,
+  prefersReducedMotion,
+  viewTransition,
+  VIEW_ANIM_SECONDS,
+  VIEW_MODES,
+  type OrbitPose,
+  type PerspectiveFrame,
+  type ViewMode,
+} from './view-mode';
 
 const VIEW_DISTANCE = 18;
 /** Module-level so the default does not change identity every render (IsoRig effects depend on it). */
 const DEFAULT_TARGET: Vector3Tuple = [0, 0, 0];
-const ANIM_SECONDS = 0.45;
+const ANIM_SECONDS = VIEW_ANIM_SECONDS;
+const ORTHO_NEAR = 0.5;
+const ORTHO_FAR = 4000;
+
+/** Labels of the segmented view toggle (IsoCanvas controls and ProcessEditor's bottom bar). */
+export const VIEW_MODE_LABELS: Record<ViewMode, string> = { iso: 'Iso', '2d': '2D', '3d': '3D' };
+
+/**
+ * Owns which camera is R3F's default. Both cameras are sized here on every
+ * canvas resize: R3F only resizes the CURRENT default camera, and it does not
+ * re-size a camera that becomes the default later (fiber's store subscription
+ * only updates the viewport on a camera swap), so the inactive one would
+ * come back with a stale aspect.
+ */
+function ViewCameras({ perspective, ortho, persp }: { perspective: boolean; ortho: OrthographicCamera; persp: PerspectiveCamera }) {
+  const set = useThree((state) => state.set);
+  const size = useThree((state) => state.size);
+  useLayoutEffect(() => {
+    ortho.left = size.width / -2;
+    ortho.right = size.width / 2;
+    ortho.top = size.height / 2;
+    ortho.bottom = size.height / -2;
+    ortho.updateProjectionMatrix();
+    persp.aspect = size.width / Math.max(1, size.height);
+    persp.updateProjectionMatrix();
+  }, [size, ortho, persp]);
+  useLayoutEffect(() => {
+    set({ camera: perspective ? persp : ortho });
+  }, [perspective, ortho, persp, set]);
+  return null;
+}
 
 function IsoRig({
+  camera,
+  active,
   pose,
   zoom,
   target,
 }: {
+  camera: OrthographicCamera;
+  /** False while the perspective camera shows (3D, or the 3D -> iso animation): place, never animate. */
+  active: boolean;
   pose: IsoPose;
   zoom: number;
   target: Vector3Tuple;
 }) {
-  const camera = useThree((state) => state.camera) as OrthoCam;
   // A pose animation holds the rendered signal until it lands (render-signal.tsx).
   const tracker = useContext(RenderTrackerContext);
   const releaseHold = useRef<(() => void) | null>(null);
@@ -74,7 +132,7 @@ function IsoRig({
   const lastPose = useRef(pose);
 
   useEffect(() => {
-    if (!snapped.current) {
+    if (!snapped.current || !active) {
       const [x, y, z] = cameraOffset(pose);
       camera.position.set(x + target[0], y + target[1], z + target[2]);
       camera.lookAt(target[0], target[1], target[2]);
@@ -84,12 +142,20 @@ function IsoRig({
       from.current = pose;
       lastPose.current = pose;
       snapped.current = true;
+      animating.current = false;
+      releaseHold.current?.();
+      releaseHold.current = null;
       return;
     }
     // Only a pose change (rotate / 2D toggle / fit) animates. Zoom and pan
     // apply directly in useFrame so dragging stays glued to the pointer.
     if (pose === lastPose.current) return;
     lastPose.current = pose;
+    if (prefersReducedMotion()) {
+      animating.current = false;
+      from.current = pose;
+      return;
+    }
     const dx = camera.position.x - placedAt.current[0];
     const dz = camera.position.z - placedAt.current[2];
     from.current = {
@@ -101,9 +167,10 @@ function IsoRig({
     started.current = performance.now();
     animating.current = true;
     releaseHold.current ??= tracker?.hold() ?? null;
-  }, [pose, camera, zoom, target, tracker]);
+  }, [pose, camera, zoom, target, tracker, active]);
 
   useFrame(() => {
+    if (!active) return;
     camera.zoom = zoom;
     placedAt.current = target;
     if (!animating.current) {
@@ -130,10 +197,139 @@ function IsoRig({
   return null;
 }
 
+/**
+ * Drives the perspective camera: the steady 3D view, and the two mode-switch
+ * animations (view-mode.ts `lerpFrame`):
+ * - enter (-> 3d): from the orthographic camera's direction at a near-flat
+ *   fov to the orbit at `ORBIT_FOV_DEG`, keeping the scale at the target;
+ * - exit (3d -> iso / 2d): back to the pose's direction at the flat fov,
+ *   then `onExitDone` lets IsoCanvas swap to the orthographic camera.
+ * The rendered-signal hold of an exit lasts until that swap has happened.
+ * No damping / inertia: when no animation runs, a frame changes nothing, so
+ * the rendered signal settles.
+ */
+function OrbitRig({
+  camera,
+  ortho,
+  perspective,
+  mode,
+  pose,
+  orbit,
+  zoom,
+  target,
+  onExitDone,
+}: {
+  camera: PerspectiveCamera;
+  ortho: OrthographicCamera;
+  perspective: boolean;
+  mode: ViewMode;
+  pose: IsoPose;
+  orbit: OrbitPose;
+  zoom: number;
+  target: Vector3Tuple;
+  onExitDone: () => void;
+}) {
+  const height = useThree((state) => state.size.height);
+  const tracker = useContext(RenderTrackerContext);
+  const releaseHold = useRef<(() => void) | null>(null);
+  useEffect(() => () => releaseHold.current?.(), []);
+  const anim = useRef<{ kind: 'enter' | 'exit'; from: PerspectiveFrame; start: number } | null>(null);
+  const current = useRef<PerspectiveFrame>(orbitFrame(orbit));
+  const prevMode = useRef<ViewMode | null>(null);
+  const exitDone = useRef(onExitDone);
+  exitDone.current = onExitDone;
+  const latest = useRef({ zoom, target, height });
+  latest.current = { zoom, target, height };
+
+  const place = useCallback(
+    (frame: PerspectiveFrame) => {
+      const { zoom: z, target: t, height: h } = latest.current;
+      const distance = orbitDistance(z, Math.max(1, h), frame.fovDeg);
+      const { near, far } = perspectiveClip(distance);
+      const [x, y, zz] = orbitCameraPosition(t, frame, distance);
+      camera.fov = frame.fovDeg;
+      camera.near = near;
+      camera.far = far;
+      camera.position.set(x, y, zz);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(t[0], t[1], t[2]);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      current.current = frame;
+    },
+    [camera],
+  );
+
+  useLayoutEffect(() => {
+    const prev = prevMode.current;
+    prevMode.current = mode;
+    if (prev === null) {
+      // Mounted straight into 3D (a stored preference, a render request): no animation.
+      if (mode === '3d') place(orbitFrame(orbit));
+      return;
+    }
+    const entering = prev !== '3d' && mode === '3d';
+    const leaving = prev === '3d' && mode !== '3d';
+    if (!entering && !leaving) return; // iso <-> 2d is the orthographic rig's job
+    let from = current.current;
+    if (entering && !anim.current) {
+      // From wherever the orthographic camera is now, mid-rotation included.
+      const t = latest.current.target;
+      from = frameFromOffset([ortho.position.x - t[0], ortho.position.y - t[1], ortho.position.z - t[2]], FLAT_FOV_DEG);
+    }
+    if (prefersReducedMotion()) {
+      anim.current = null;
+      if (entering) place(orbitFrame(orbit));
+      if (leaving) exitDone.current();
+      return;
+    }
+    anim.current = { kind: entering ? 'enter' : 'exit', from, start: performance.now() };
+    if (entering) place(from);
+    releaseHold.current ??= tracker?.hold() ?? null;
+    // Only a mode change starts an animation; orbit / pose are read live in useFrame.
+  }, [mode]);
+
+  // The exit's hold ends once the orthographic camera is the default again.
+  useEffect(() => {
+    if (perspective || anim.current) return;
+    releaseHold.current?.();
+    releaseHold.current = null;
+  }, [perspective]);
+
+  useFrame(() => {
+    if (!perspective) return;
+    const a = anim.current;
+    if (!a) {
+      place(orbitFrame(orbit));
+      return;
+    }
+    const to = a.kind === 'enter' ? orbitFrame(orbit) : flatFrameForPose(pose);
+    const t = (performance.now() - a.start) / (VIEW_ANIM_SECONDS * 1000);
+    if (t < 1) {
+      place(lerpFrame(a.from, to, t));
+      return;
+    }
+    place(to);
+    anim.current = null;
+    if (a.kind === 'exit') {
+      exitDone.current();
+    } else {
+      releaseHold.current?.();
+      releaseHold.current = null;
+    }
+  });
+
+  return null;
+}
+
 export interface IsoCanvasProps {
   children?: ReactNode;
   className?: string;
-  /** Orthographic zoom. Distance is fixed; zoom changes the frustum. */
+  /**
+   * CSS px per world unit at the look-at point. Orthographic views: the
+   * frustum scale (distance is fixed). 3D: the camera distance follows from it
+   * (view-mode.ts `orbitDistance`), so the same zoom keeps the same scale.
+   */
   zoom?: number;
   onZoomChange?: (zoom: number) => void;
   /** World-space look-at. Camera sits on the isometric offset from this point. */
@@ -149,7 +345,21 @@ export interface IsoCanvasProps {
   forcePan?: boolean;
   pose?: IsoPose;
   onPoseChange?: (pose: IsoPose) => void;
-  /** Hide rotate / 2D buttons. Snapshot renders turn this off. */
+  /**
+   * `iso` | `2d` | `3d` (view-mode.ts). Controlled when set, else internal
+   * (default: whatever the pose is, i.e. `iso`). `iso` and `2d` are both the
+   * orthographic camera and the POSE decides between them (radius 0 = 2D);
+   * a controlled `iso` / `2d` that disagrees with the pose toggles the pose
+   * through `onPoseChange`. `3d` switches to the perspective free camera.
+   * Mode switches go through `switchViewMode` and animate (not with
+   * `prefers-reduced-motion`).
+   */
+  viewMode?: ViewMode;
+  onViewModeChange?: (mode: ViewMode) => void;
+  /** 3D camera direction around `target`. Controlled when set, else internal (set from the pose on each switch to 3D). */
+  orbit?: OrbitPose;
+  onOrbitChange?: (orbit: OrbitPose) => void;
+  /** Hide the view toggle (Iso | 2D | 3D) and rotate / reset buttons. Snapshot renders turn this off. */
   showControls?: boolean;
   /** Idle cursor. While a pan is in progress the canvas shows `grabbing`. */
   cursor?: string;
@@ -196,6 +406,10 @@ export function IsoCanvas({
   forcePan = false,
   pose: poseProp,
   onPoseChange,
+  viewMode: viewModeProp,
+  onViewModeChange,
+  orbit: orbitProp,
+  onOrbitChange,
   showControls = true,
   cursor,
   showGrid = true,
@@ -213,8 +427,50 @@ export function IsoCanvas({
   const [poseInternal, setPoseInternal] = useState<IsoPose>(home);
   const pose = poseProp ?? poseInternal;
   const setPose = onPoseChange ?? setPoseInternal;
-  const topDown = pose.radius < 1e-3;
-  const [ox, oy, oz] = posePosition(home);
+  // Applied view mode (iso / 2d defer to the pose). A controlled `viewMode`
+  // is a request: the effect below runs the same transition as the buttons.
+  const [applied, setApplied] = useState<ViewMode>(() => viewModeProp ?? 'iso');
+  const mode = effectiveViewMode(applied, pose);
+  const [orbitInternal, setOrbitInternal] = useState<OrbitPose>(() => orbitFromPose(pose));
+  const orbit = orbitProp ?? orbitInternal;
+  const setOrbit = onOrbitChange ?? setOrbitInternal;
+  // The perspective camera shows in 3D and during the 3D -> iso / 2D animation
+  // (`exiting`, cleared by OrbitRig when it lands). Adjusted while rendering
+  // (React's "storing information from previous renders" pattern), so the
+  // first frame after the switch already knows.
+  const [prevMode, setPrevMode] = useState(mode);
+  const [exiting, setExiting] = useState(false);
+  if (prevMode !== mode) {
+    setPrevMode(mode);
+    // Into 3D: perspective anyway. Out of 3D: animate out. iso <-> 2D while
+    // an exit is still animating: keep it (OrbitRig retargets to the new pose).
+    if (mode === '3d') setExiting(false);
+    else if (prevMode === '3d') setExiting(true);
+  }
+  const perspective = mode === '3d' || exiting;
+  const onExitDone = useCallback(() => setExiting(false), []);
+  const [cameras] = useState(() => ({
+    ortho: new OrthographicCamera(-1, 1, 1, -1, ORTHO_NEAR, ORTHO_FAR),
+    persp: new PerspectiveCamera(ORBIT_FOV_DEG, 1, 0.1, 4000),
+  }));
+  const transition = (next: ViewMode, notify: boolean) => {
+    const t = viewTransition({ mode, pose, orbit }, zoom, next, home);
+    setApplied(next);
+    if (t.pose) setPose(t.pose);
+    if (t.orbit) setOrbit(t.orbit);
+    if (t.zoom !== undefined) onZoomChange?.(t.zoom);
+    if (notify && next !== mode) onViewModeChange?.(next);
+  };
+  const transitionRef = useRef(transition);
+  transitionRef.current = transition;
+  // Controlled `viewMode` changes go through the same conversion as the buttons
+  // (orbit from the current pose, snap back to a pose, zoom clamp).
+  useEffect(() => {
+    if (viewModeProp && viewModeProp !== mode) transitionRef.current(viewModeProp, false);
+  }, [viewModeProp, mode]);
+  const switchMode = (next: ViewMode) => {
+    if (next !== mode) transition(next, true);
+  };
   const webgpu = useWebGPUSupport();
   const container = useRef<HTMLDivElement>(null);
   const [tracker] = useState(createRenderTracker);
@@ -223,7 +479,7 @@ export function IsoCanvas({
   // Even a host-supplied content revision needs a local identity for canvas
   // size and live registry changes. With a controlled revision, children are
   // covered by that revision (their JSX identity changes on host reports too).
-  const identity = useRevision([revisionProp ?? children, zoom, targetKey, pose, holodeckStyle, showGrid, registry, registryVersion, dimensions, holdRender]);
+  const identity = useRevision([revisionProp ?? children, zoom, targetKey, pose, mode, orbit, perspective, holodeckStyle, showGrid, registry, registryVersion, dimensions, holdRender]);
   const revision = revisionProp ?? identity;
   const [renderedRevision, setRenderedRevision] = useState<number | null>(null);
   const [renderedIdentity, setRenderedIdentity] = useState<number | null>(null);
@@ -234,13 +490,16 @@ export function IsoCanvas({
     setRenderedRevision(revision);
     onRenderedRef.current?.(revision);
   }, [revision]);
-  const { onPointerDown, panning } = useViewPan(container, {
+  const { onPointerDown, panning, orbiting } = useViewPan(container, {
     zoom,
     target,
     pose,
     onTargetChange,
     onZoomChange,
     forcePan,
+    mode,
+    orbit,
+    onOrbitChange: setOrbit,
   });
 
   return (
@@ -249,6 +508,10 @@ export function IsoCanvas({
       className={className}
       data-iso-target={target.map((v) => v.toFixed(3)).join(',')}
       data-panning={panning ? 'true' : 'false'}
+      data-orbiting={orbiting ? 'true' : 'false'}
+      data-view-mode={mode}
+      data-projection={perspective ? 'perspective' : 'orthographic'}
+      data-orbit={`${orbit.yaw.toFixed(4)},${orbit.elevation.toFixed(4)}`}
       data-holodeck-revision={revision}
       data-holodeck-rendered={renderedRevision ?? ''}
       data-render-state={webgpu === 'pending' ? 'pending' : renderState(identity, renderedIdentity, webgpu === 'ready')}
@@ -257,7 +520,7 @@ export function IsoCanvas({
         width: '100%',
         height: '100%',
         background: '#fff',
-        cursor: panning ? 'grabbing' : cursor,
+        cursor: panning || orbiting ? 'grabbing' : cursor,
         // Trackpad gestures belong to the canvas, not to page scroll / overscroll navigation.
         touchAction: 'none',
         overscrollBehavior: 'contain',
@@ -274,10 +537,21 @@ export function IsoCanvas({
         style={{ width: '100%', height: '100%', background: '#fff' }}
       >
         <color attach="background" args={['#ffffff']} />
-        <OrthographicCamera makeDefault near={0.5} far={4000} position={[ox + target[0], oy + target[1], oz + target[2]]} zoom={zoom} />
+        <ViewCameras perspective={perspective} ortho={cameras.ortho} persp={cameras.persp} />
         <RenderTrackerContext.Provider value={tracker}>
         <RenderSignal revision={identity} hold={holdRender} dimensions={dimensions} onDimensions={setDimensions} onRendered={reportRendered} />
-        <IsoRig pose={pose} zoom={zoom} target={target} />
+        <IsoRig camera={cameras.ortho} active={!perspective} pose={pose} zoom={zoom} target={target} />
+        <OrbitRig
+          camera={cameras.persp}
+          ortho={cameras.ortho}
+          perspective={perspective}
+          mode={mode}
+          pose={pose}
+          orbit={orbit}
+          zoom={zoom}
+          target={target}
+          onExitDone={onExitDone}
+        />
         {captureRef ? <SceneCapture captureRef={captureRef} /> : null}
         {/* Key from the camera-right so the leftmost tank segment is
             darkest, the right is a bit lighter, and the interior back
@@ -308,15 +582,36 @@ export function IsoCanvas({
           font: '12px/1 system-ui, sans-serif',
         }}
       >
-        <button type="button" onClick={() => setPose(rotatePose(pose, 1))}>
-          rotate left
-        </button>
-        <button type="button" onClick={() => setPose(rotatePose(pose, -1))}>
-          rotate right
-        </button>
-        <button type="button" onClick={() => setPose(toggleTopDown(pose, home.radius))}>
-          {topDown ? '2.5D' : '2D'}
-        </button>
+        <div role="group" aria-label="View" style={{ display: 'flex' }}>
+          {VIEW_MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              data-view={m}
+              title={m === '3d' ? '3D: drag to orbit, right-drag or Shift+drag to pan, wheel to dolly' : undefined}
+              onClick={() => switchMode(m)}
+              style={{ fontWeight: mode === m ? 600 : 400 }}
+            >
+              {VIEW_MODE_LABELS[m]}
+            </button>
+          ))}
+        </div>
+        {mode === '3d' ? (
+          // Rotation in 3D is a drag; "reset view" goes back to the direction 3D was entered from.
+          <button type="button" onClick={() => setOrbit(orbitFromPose(pose))}>
+            reset view
+          </button>
+        ) : (
+          <>
+            <button type="button" onClick={() => setPose(rotatePose(pose, 1))}>
+              rotate left
+            </button>
+            <button type="button" onClick={() => setPose(rotatePose(pose, -1))}>
+              rotate right
+            </button>
+          </>
+        )}
       </div> : null}
     </div>
   );
