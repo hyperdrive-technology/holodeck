@@ -143,7 +143,9 @@ function Host() {
   const chrome = (params.get('chrome') ?? undefined) as ProcessEditorProps['chrome'];
   // `?camera=<json>`: open on a stored camera instead of fitting.
   const cameraParam = params.get('camera');
-  const [camera] = useState<EditorCamera | undefined>(() => (cameraParam ? (JSON.parse(cameraParam) as EditorCamera) : undefined));
+  const [camera, setCamera] = useState<EditorCamera | undefined>(() => (cameraParam ? (JSON.parse(cameraParam) as EditorCamera) : undefined));
+  // `?echoCamera=1`: hand every reported camera back as the `camera` prop, as Studio does.
+  const echoCamera = params.get('echoCamera') === '1';
   return (
     <ProcessEditor
       scene={scene}
@@ -151,7 +153,10 @@ function Host() {
       mode={mode}
       chrome={chrome}
       camera={camera}
-      onCameraChange={(c) => w.__cameras.push(c)}
+      onCameraChange={(c) => {
+        w.__cameras.push(c);
+        if (echoCamera) setCamera(c);
+      }}
       placing={placing}
       onPlacingChange={setPlacing}
       onPlaced={(p) => w.__placed.push(p.id)}

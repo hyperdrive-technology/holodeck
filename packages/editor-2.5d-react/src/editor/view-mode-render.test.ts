@@ -168,6 +168,42 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
     }
   }, 90_000);
 
+  it('3d zoom above the ortho range survives a host that echoes the camera back (Studio)', async () => {
+    const page = await open('mode=run&view=3d&echoCamera=1');
+    try {
+      const box = (await page.locator('canvas').boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -120); // 20 * 1.2^14 ~ 257
+      await settle(page);
+      const zoomed = Number(await page.getByTestId('process-editor').getAttribute('data-zoom'));
+      expect(zoomed).toBeGreaterThan(150);
+      // The debounced report arrives and is fed back as the `camera` prop.
+      await page.waitForFunction(() => {
+        const cams = (window as unknown as { __cameras: { zoom: number }[] }).__cameras;
+        return cams.length > 0 && cams[cams.length - 1]!.zoom > 150;
+      });
+      await settle(page);
+      expect(Number(await page.getByTestId('process-editor').getAttribute('data-zoom'))).toBeCloseTo(zoomed, 1);
+      // Leaving 3D clamps to the ortho range.
+      await page.getByTestId('view-mode-iso').click();
+      await settle(page);
+      expect(Number(await page.getByTestId('process-editor').getAttribute('data-zoom'))).toBe(80);
+    } finally {
+      await page.close();
+    }
+  }, 90_000);
+
+  it('a host that remembers 2D opens in 2D without animating from iso', async () => {
+    const page = await open('mode=run&view=2d');
+    try {
+      expect(await canvasAttr(page, 'data-view-mode')).toBe('2d');
+      const reported = await page.evaluate(() => (window as unknown as { __viewModes: string[] }).__viewModes);
+      expect(reported).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 90_000);
+
   it('export in 3d captures the perspective view (tiles line up, not blank)', async () => {
     const page = await open('mode=run&view=3d');
     try {

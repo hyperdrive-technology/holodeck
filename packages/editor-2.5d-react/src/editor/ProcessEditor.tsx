@@ -1,12 +1,13 @@
 import { HOLODECK_KINDS, type ContributionRegistry } from '@holodeck/sdk';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { imageAspectsKey, sceneImageSrcs, subscribeImageAspects } from '../objects/image-aspect';
-import { initialIsoPose, rotatePose } from '../iso/pose';
+import { initialIsoPose, rotatePose, toggleTopDown } from '../iso/pose';
 import {
   clampZoomFor,
   effectiveViewMode,
   isViewMode,
   orbitFromPose,
+  poseViewMode,
   rotateOrbit,
   switchViewMode,
   VIEW_MODES,
@@ -246,13 +247,20 @@ export function ProcessEditor({
     () => createEditorState(scene, { registry, readOnly }),
   );
   // A valid `camera` at mount wins over fit-to-scene (see the fit effect below).
-  const initialCamera = useRef(isValidCamera(camera) ? clampCamera(camera) : null);
+  // The requested view at mount is applied directly (no animation): a host
+  // that remembers "2D" or "3D" opens there.
+  const [initialMode] = useState<ViewMode>(() => (isViewMode(viewModeProp) ? viewModeProp : 'iso'));
+  const initialCamera = useRef(isValidCamera(camera) ? clampCamera(camera, initialMode) : null);
   const [zoom, setZoom] = useState(() => initialCamera.current?.zoom ?? 20);
-  const [pose, setPose] = useState(() => (initialCamera.current ? poseFromCamera(initialCamera.current, home) : home));
+  const [pose, setPose] = useState(() => {
+    const base = initialCamera.current ? poseFromCamera(initialCamera.current, home) : home;
+    const ortho = poseViewMode(base);
+    return initialMode !== '3d' && ortho !== initialMode ? toggleTopDown(base, home.radius) : base;
+  });
   // Applied view mode. `iso` / `2d` defer to the pose (radius 0 = 2D), `3d`
-  // uses `orbit` (iso/view-mode.ts). The prop is a request applied by the
-  // effect further down, so a switch always goes through `switchViewMode`.
-  const [viewModeState, setViewModeState] = useState<ViewMode>(() => (viewModeProp === '3d' ? '3d' : 'iso'));
+  // uses `orbit` (iso/view-mode.ts). Later changes of the prop are requests
+  // applied by the effect further down, so a switch always goes through `switchViewMode`.
+  const [viewModeState, setViewModeState] = useState<ViewMode>(initialMode);
   const viewMode = effectiveViewMode(viewModeState, pose);
   const [orbit, setOrbit] = useState<OrbitPose>(() => orbitFromPose(pose));
   const [target, setTarget] = useState<Vector3Tuple>(() => initialCamera.current?.target ?? sceneTarget(scene, registry));
@@ -287,17 +295,23 @@ export function ProcessEditor({
 
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
+  /** The host controls the view (`viewMode` prop): fits and stored cameras keep it. */
+  const hostViewModeRef = useRef(isViewMode(viewModeProp));
+  hostViewModeRef.current = isViewMode(viewModeProp);
+  /** The home pose in the current view mode: fit and document switches keep 2D in 2D (3D keeps the iso home pose and resets the orbit). */
+  const homeForView = useCallback(() => (viewModeRef.current === '2d' ? toggleTopDown(home, home.radius) : home), [home]);
   /** Zoom + look-at that frame the whole scene at the home pose; null while the canvas is unmeasured. */
   const fitScene = useCallback(
     (target: IsoSceneFile) => {
       if (!view || target.objects.length === 0) return null;
       const box = sceneWorldBox(target, (id) => registry.get<IsoPartDefinition>(HOLODECK_KINDS.isoPart, id));
-      const fit = fitView(box, home, view.w, view.h);
+      // Framed for the pose the fit lands on: the iso home, or top-down in 2D.
+      const fit = fitView(box, homeForView(), view.w, view.h);
       // fitView frames an orthographic projection. Under perspective the
       // corners nearest the camera come out larger, so leave more room.
       return viewModeRef.current === '3d' ? { ...fit, zoom: fit.zoom * PERSPECTIVE_FIT_FACTOR } : fit;
     },
-    [view, registry, home],
+    [view, registry, homeForView],
   );
 
   // Fit when the scene id first appears (mount, or the host swapping documents).
@@ -333,10 +347,10 @@ export function ProcessEditor({
     setTarget(fit.target);
     setFitImageSrcs(sceneImageSrcs(scene.objects));
     if (sceneChanged) {
-      setPose(home);
+      setPose(homeForView());
       setOrbit(orbitFromPose(home));
     }
-  }, [scene.id, hasObjects, fitScene, home, setFitImageSrcs]);
+  }, [scene.id, hasObjects, fitScene, home, homeForView, setFitImageSrcs]);
 
   // Images loading after the fit (holodeck#108): the square guess becomes the
   // real aspect and the bounds change, so refit while the view is still the
@@ -361,14 +375,17 @@ export function ProcessEditor({
   // camera prop -> view (holodeck#100). Declared after the fit effect so a
   // document switch that brings its own camera lands on it, not on the fit.
   // Keyed on the value (and scene id), so an echo of onCameraChange is a no-op.
-  const cameraKey = isValidCamera(camera) ? JSON.stringify(clampCamera(camera)) : '';
+  // Keyed with the widest (3D) zoom range and clamped for the current view when
+  // applied: a 3D zoom above the ortho range, echoed back by the host, must not
+  // snap the view back to MAX_ZOOM (review of holodeck#353).
+  const cameraKey = isValidCamera(camera) ? JSON.stringify(clampCamera(camera, '3d')) : '';
   const viewNow = useRef({ zoom, target, pose, viewMode, orbit });
   viewNow.current = { zoom, target, pose, viewMode, orbit };
   const lastReportedCamera = useRef<EditorCamera | null>(initialCamera.current);
   useEffect(() => {
     if (!cameraKey) return;
-    const next = JSON.parse(cameraKey) as EditorCamera;
     const v = viewNow.current;
+    const next = clampCamera(JSON.parse(cameraKey) as EditorCamera, v.viewMode);
     lastReportedCamera.current = next;
     fittedSceneId.current = sceneForFit.current.id;
     setFittedId(sceneForFit.current.id);
@@ -376,7 +393,12 @@ export function ProcessEditor({
     if (sameCamera(cameraFromView(v.zoom, v.target, v.pose), next)) return;
     setZoom(next.zoom);
     setTarget(next.target);
-    setPose(poseFromCamera(next, home));
+    let nextPose = poseFromCamera(next, home);
+    // A host that controls the view (e.g. a remembered 2D) keeps it over the stored camera's `topDown`.
+    if (hostViewModeRef.current && v.viewMode !== '3d' && poseViewMode(nextPose) !== v.viewMode) nextPose = toggleTopDown(nextPose, home.radius);
+    setPose(nextPose);
+    // In 3D the stored camera has no orbit: look from its pose's direction.
+    if (v.viewMode === '3d') setOrbit(orbitFromPose(nextPose));
   }, [cameraKey, scene.id, home]);
 
   // View mode switches (bottom bar, shortcuts, the `viewMode` prop). Reads the
@@ -930,7 +952,7 @@ export function ProcessEditor({
     }
     setZoom(fit?.zoom ?? 20);
     setTarget(fit?.target ?? sceneTarget(state.scene, registry));
-    setPose(home);
+    setPose(homeForView());
     setOrbit(orbitFromPose(home));
   };
   fitRef.current = fitNow;
