@@ -18,6 +18,7 @@ const PAIRS: Array<[name: string, fg: string, bg: string]> = [
   // light surface
   ['BAR_MUTED on BAR_BG ("N items", zoom)', t.BAR_MUTED, t.BAR_BG],
   ['BAR_BTN_TEXT on BAR_BTN_BG', t.BAR_BTN_TEXT, t.BAR_BTN_BG],
+  ['BAR_BTN_PRESSED_TEXT on BAR_BTN_PRESSED_BG (view-mode toggle)', t.BAR_BTN_PRESSED_TEXT, t.BAR_BTN_PRESSED_BG],
   ['CANVAS_TEXT on CANVAS_BG', t.CANVAS_TEXT, t.CANVAS_BG],
 ];
 

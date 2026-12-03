@@ -53,6 +53,8 @@ import {
   BAR_BTN_BORDER,
   BAR_BTN_DISABLED_BG,
   BAR_BTN_DISABLED_TEXT,
+  BAR_BTN_PRESSED_BG,
+  BAR_BTN_PRESSED_TEXT,
   BAR_BTN_TEXT,
   BAR_MUTED,
   CANVAS_BG,
@@ -1438,9 +1440,9 @@ function BarBtn({
       aria-pressed={pressed}
       data-testid={testId}
       style={{
-        border: `1px solid ${pressed ? ACCENT : BAR_BTN_BORDER}`,
-        background: pressed ? ACCENT : disabled ? BAR_BTN_DISABLED_BG : BAR_BTN_BG,
-        color: pressed ? '#fff' : disabled ? BAR_BTN_DISABLED_TEXT : BAR_BTN_TEXT,
+        border: `1px solid ${pressed ? BAR_BTN_PRESSED_BG : BAR_BTN_BORDER}`,
+        background: pressed ? BAR_BTN_PRESSED_BG : disabled ? BAR_BTN_DISABLED_BG : BAR_BTN_BG,
+        color: pressed ? BAR_BTN_PRESSED_TEXT : disabled ? BAR_BTN_DISABLED_TEXT : BAR_BTN_TEXT,
         padding: '6px 10px',
         borderRadius: segment ? SEGMENT_RADIUS[segment] : 4,
         marginLeft: segment && segment !== 'first' ? -1 : undefined,
