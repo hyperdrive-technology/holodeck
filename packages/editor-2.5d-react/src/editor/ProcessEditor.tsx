@@ -1197,8 +1197,8 @@ export function ProcessEditor({
           onNew={() => dispatch({ type: 'new-document' })}
           onUndo={() => dispatch({ type: 'undo' })}
           onRedo={() => dispatch({ type: 'redo' })}
-          onZoomIn={() => userZoom(clampZoom(zoom * WHEEL_ZOOM_STEP))}
-          onZoomOut={() => userZoom(clampZoom(zoom / WHEEL_ZOOM_STEP))}
+          onZoomIn={() => userZoom(clampZoomFor(viewMode, zoom * WHEEL_ZOOM_STEP))}
+          onZoomOut={() => userZoom(clampZoomFor(viewMode, zoom / WHEEL_ZOOM_STEP))}
           onFit={fitNow}
           onRotate={rotateView}
           onViewMode={userViewMode}

@@ -34,7 +34,24 @@ describe('playground view-mode preference', () => {
     };
     expect(loadViewMode(broken)).toBe('iso');
     expect(() => saveViewMode('2d', broken)).not.toThrow();
-    expect(loadViewMode(undefined)).toBe('iso');
+    expect(loadViewMode(null)).toBe('iso');
+    expect(() => saveViewMode('3d', null)).not.toThrow();
+  });
+
+  it('a localStorage getter that throws (blocked storage, SecurityError) falls back instead of throwing', () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    try {
+      expect(loadViewMode()).toBe('iso');
+      expect(() => saveViewMode('3d')).not.toThrow();
+    } finally {
+      if (real) Object.defineProperty(globalThis, 'localStorage', real);
+    }
   });
 
   it('the store persists every change', () => {

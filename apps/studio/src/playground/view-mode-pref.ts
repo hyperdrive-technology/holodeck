@@ -16,17 +16,28 @@ export function parseViewMode(raw: string | null): ViewMode {
   return isViewMode(raw) ? raw : DEFAULT_VIEW_MODE;
 }
 
-export function loadViewMode(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): ViewMode {
+type Store_ = Pick<Storage, 'getItem' | 'setItem'>;
+
+/**
+ * `storage` defaults to `localStorage`, resolved INSIDE the try: the
+ * `localStorage` getter itself throws `SecurityError` when storage is blocked,
+ * and this runs at module load (the router imports the playground eagerly),
+ * so a throw here would take every Studio route down (review of holodeck#353).
+ * `null` means "no storage".
+ */
+export function loadViewMode(storage?: Pick<Storage, 'getItem'> | null): ViewMode {
   try {
-    return parseViewMode(storage?.getItem(VIEW_MODE_KEY) ?? null);
+    const s = storage === undefined ? (globalThis.localStorage as Store_ | undefined) : storage;
+    return parseViewMode(s?.getItem(VIEW_MODE_KEY) ?? null);
   } catch {
     return DEFAULT_VIEW_MODE;
   }
 }
 
-export function saveViewMode(mode: ViewMode, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage): void {
+export function saveViewMode(mode: ViewMode, storage?: Pick<Storage, 'setItem'> | null): void {
   try {
-    storage?.setItem(VIEW_MODE_KEY, mode);
+    const s = storage === undefined ? (globalThis.localStorage as Store_ | undefined) : storage;
+    s?.setItem(VIEW_MODE_KEY, mode);
   } catch {
     // Not remembering the view is harmless.
   }

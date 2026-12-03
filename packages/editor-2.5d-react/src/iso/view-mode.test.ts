@@ -30,6 +30,7 @@ import {
   snapYawTo2d,
   snapYawToIso,
   switchViewMode,
+  viewTransition,
   zoomForDistance,
   type OrbitPose,
   type PressInput,
@@ -138,6 +139,38 @@ describe('view modes', () => {
     expect(clampZoomFor('3d', 1)).toBe(MIN_ZOOM);
     expect(clampZoomFor('iso', 200)).toBe(MAX_ZOOM);
     expect(clampZoomFor('2d', 1)).toBe(MIN_ZOOM);
+  });
+});
+
+describe('viewTransition (buttons and controlled viewMode prop changes)', () => {
+  it('entering 3d after a rotation starts from the rotated pose, not a stale orbit', () => {
+    const rotated: ViewState = { mode: 'iso', pose: rotatePose(home, 1), orbit: orbitFromPose(home) };
+    const t = viewTransition(rotated, 30, '3d', home);
+    expect(t.mode).toBe('3d');
+    expect(t.orbit?.yaw).toBeCloseTo(home.yaw + Math.PI / 2, 12);
+    expect(t.pose).toBeUndefined();
+    expect(t.zoom).toBeUndefined();
+  });
+
+  it('leaving 3d snaps the pose and clamps a close-up zoom to the ortho range', () => {
+    const orbited: ViewState = { mode: '3d', pose: home, orbit: { yaw: 2.2, elevation: 0.3 } };
+    const t = viewTransition(orbited, 200, 'iso', home);
+    expect(t.pose?.yaw).toBeCloseTo((3 * Math.PI) / 4, 12);
+    expect(t.zoom).toBe(MAX_ZOOM);
+    expect(t.orbit).toBeUndefined();
+  });
+
+  it('is idempotent for a host that already converted (no callbacks back)', () => {
+    const converted: ViewState = { mode: 'iso', pose: home, orbit: orbitFromPose(home) };
+    expect(viewTransition(converted, 30, '3d', home)).toEqual({ mode: '3d' });
+    const snapped: ViewState = { mode: '3d', pose: poseFromOrbit({ yaw: 0.9, elevation: 0.5 }, 'iso', home), orbit: { yaw: 0.9, elevation: 0.5 } };
+    expect(viewTransition(snapped, 40, 'iso', home)).toEqual({ mode: 'iso' });
+    expect(viewTransition(iso, 30, 'iso', home)).toEqual({ mode: 'iso' });
+  });
+
+  it('a controlled 2d request toggles the pose', () => {
+    const t = viewTransition(iso, 30, '2d', home);
+    expect(t.pose?.radius).toBe(0);
   });
 });
 

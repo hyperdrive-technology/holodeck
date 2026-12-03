@@ -135,6 +135,34 @@ export function switchViewMode(view: ViewState, next: ViewMode, home: IsoPose): 
   return { mode: next, pose: toggleTopDown(view.pose, home.radius), orbit: view.orbit };
 }
 
+/** What a view-mode switch changes; a field is present only when its value actually changes. */
+export interface ViewTransition {
+  mode: ViewMode;
+  pose?: IsoPose;
+  orbit?: OrbitPose;
+  zoom?: number;
+}
+
+const samePose = (a: IsoPose, b: IsoPose) => a.yaw === b.yaw && a.radius === b.radius && a.height === b.height;
+const sameOrbit = (a: OrbitPose, b: OrbitPose) => a.yaw === b.yaw && a.elevation === b.elevation;
+
+/**
+ * `switchViewMode` plus the zoom clamp, reduced to the changes. IsoCanvas
+ * applies it both for its own buttons and for a controlled `viewMode` prop
+ * change (review of holodeck#353: a prop change used to skip the orbit /
+ * pose conversion and the zoom clamp). Value comparison keeps it idempotent:
+ * a host that already converted (ProcessEditor) gets no callbacks back.
+ */
+export function viewTransition(view: ViewState, zoom: number, next: ViewMode, home: IsoPose): ViewTransition {
+  const after = switchViewMode(view, next, home);
+  const out: ViewTransition = { mode: after.mode };
+  if (!samePose(after.pose, view.pose)) out.pose = after.pose;
+  if (!sameOrbit(after.orbit, view.orbit)) out.orbit = after.orbit;
+  const z = clampZoomFor(after.mode, zoom);
+  if (z !== zoom) out.zoom = z;
+  return out;
+}
+
 /** The effective mode: `3d` when asked for, else whatever the pose is. */
 export function effectiveViewMode(requested: ViewMode | undefined, pose: IsoPose): ViewMode {
   return requested === '3d' ? '3d' : poseViewMode(pose);

@@ -173,7 +173,7 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
     try {
       const box = (await page.locator('canvas').boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -120); // 20 * 1.2^14 ~ 257
+      for (let i = 0; i < 11; i++) await page.mouse.wheel(0, -120); // fit ~27 * 1.2^11 ~ 200, room for + below MAX_ZOOM_3D
       await settle(page);
       const zoomed = Number(await page.getByTestId('process-editor').getAttribute('data-zoom'));
       expect(zoomed).toBeGreaterThan(150);
@@ -184,6 +184,14 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
       });
       await settle(page);
       expect(Number(await page.getByTestId('process-editor').getAttribute('data-zoom'))).toBeCloseTo(zoomed, 1);
+      // The +/- buttons keep the 3D range too (review of holodeck#353).
+      await page.getByRole('button', { name: '+', exact: true }).click();
+      await settle(page);
+      const plus = Number(await page.getByTestId('process-editor').getAttribute('data-zoom'));
+      expect(plus).toBeGreaterThan(zoomed);
+      await page.getByRole('button', { name: '−', exact: true }).click();
+      await settle(page);
+      expect(Number(await page.getByTestId('process-editor').getAttribute('data-zoom'))).toBeCloseTo(zoomed, 0);
       // Leaving 3D clamps to the ortho range.
       await page.getByTestId('view-mode-iso').click();
       await settle(page);

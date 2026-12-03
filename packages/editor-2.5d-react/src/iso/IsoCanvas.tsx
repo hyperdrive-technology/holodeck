@@ -59,7 +59,7 @@ import {
   ORBIT_FOV_DEG,
   perspectiveClip,
   prefersReducedMotion,
-  switchViewMode,
+  viewTransition,
   VIEW_ANIM_SECONDS,
   VIEW_MODES,
   type OrbitPose,
@@ -427,8 +427,10 @@ export function IsoCanvas({
   const [poseInternal, setPoseInternal] = useState<IsoPose>(home);
   const pose = poseProp ?? poseInternal;
   const setPose = onPoseChange ?? setPoseInternal;
-  const [requestedInternal, setRequestedInternal] = useState<ViewMode>('iso');
-  const mode = effectiveViewMode(viewModeProp ?? requestedInternal, pose);
+  // Applied view mode (iso / 2d defer to the pose). A controlled `viewMode`
+  // is a request: the effect below runs the same transition as the buttons.
+  const [applied, setApplied] = useState<ViewMode>(() => viewModeProp ?? 'iso');
+  const mode = effectiveViewMode(applied, pose);
   const [orbitInternal, setOrbitInternal] = useState<OrbitPose>(() => orbitFromPose(pose));
   const orbit = orbitProp ?? orbitInternal;
   const setOrbit = onOrbitChange ?? setOrbitInternal;
@@ -451,20 +453,23 @@ export function IsoCanvas({
     ortho: new OrthographicCamera(-1, 1, 1, -1, ORTHO_NEAR, ORTHO_FAR),
     persp: new PerspectiveCamera(ORBIT_FOV_DEG, 1, 0.1, 4000),
   }));
-  // A controlled `iso` / `2d` that disagrees with the pose: bring the pose along.
+  const transition = (next: ViewMode, notify: boolean) => {
+    const t = viewTransition({ mode, pose, orbit }, zoom, next, home);
+    setApplied(next);
+    if (t.pose) setPose(t.pose);
+    if (t.orbit) setOrbit(t.orbit);
+    if (t.zoom !== undefined) onZoomChange?.(t.zoom);
+    if (notify && next !== mode) onViewModeChange?.(next);
+  };
+  const transitionRef = useRef(transition);
+  transitionRef.current = transition;
+  // Controlled `viewMode` changes go through the same conversion as the buttons
+  // (orbit from the current pose, snap back to a pose, zoom clamp).
   useEffect(() => {
-    if (!viewModeProp || viewModeProp === '3d' || viewModeProp === mode || mode === '3d') return;
-    setPose(toggleTopDown(pose, home.radius));
-  }, [viewModeProp, mode, pose, setPose, home]);
+    if (viewModeProp && viewModeProp !== mode) transitionRef.current(viewModeProp, false);
+  }, [viewModeProp, mode]);
   const switchMode = (next: ViewMode) => {
-    const after = switchViewMode({ mode, pose, orbit }, next, home);
-    if (after.mode === mode) return;
-    if (after.pose !== pose) setPose(after.pose);
-    if (after.orbit !== orbit) setOrbit(after.orbit);
-    const z = clampZoomFor(next, zoom);
-    if (z !== zoom) onZoomChange?.(z);
-    setRequestedInternal(next);
-    onViewModeChange?.(next);
+    if (next !== mode) transition(next, true);
   };
   const webgpu = useWebGPUSupport();
   const container = useRef<HTMLDivElement>(null);
