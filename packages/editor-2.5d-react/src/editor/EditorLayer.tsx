@@ -634,20 +634,25 @@ function floorPoint(camera: Camera, size: { width: number; height: number }, px:
  * camera's zoom is px per world unit along its own axes; world +Y projects
  * onto screen-up by the camera up vector's Y (cos of the elevation angle,
  * ~0.816 for the true-isometric rig). A perspective camera (3D view) has no
- * single scale: pass the view height and the point being dragged, and the
- * scale at that point's depth is used.
+ * single scale: pass the view height and the point being dragged, and a
+ * small vertical step at that point is projected to measure it exactly.
  */
 export function heightPerPixel(camera: Camera, viewHeight = 0, at?: Vector3): number {
   camera.updateMatrixWorld();
   const upY = camera.matrixWorld.elements[5];
-  let pxPerUnit = (camera as { zoom?: number }).zoom ?? 1;
-  const persp = camera as PerspectiveCamera;
-  if (persp.isPerspectiveCamera && viewHeight > 0 && at) {
-    // matrixWorldInverse is refreshed by updateMatrixWorld on cameras; view space looks down -Z.
+  if ((camera as PerspectiveCamera).isPerspectiveCamera && viewHeight > 0 && at) {
+    const step = 0.01;
+    const a = at.clone().project(camera);
+    const b = at.clone().setY(at.y + step).project(camera);
+    // NDC spans 2 units over the view height. Seen almost straight down a vertical step barely
+    // moves on screen; floor it like the ortho branch (5% of the scale at that depth).
     const depth = Math.max(1e-3, -at.clone().applyMatrix4(camera.matrixWorldInverse).z);
-    pxPerUnit = viewHeight / (2 * depth * Math.tan((persp.fov * Math.PI) / 360));
+    const scale = viewHeight / (2 * depth * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360));
+    const pxPerUnitY = Math.max((Math.abs(b.y - a.y) * viewHeight) / 2 / step, 0.05 * scale);
+    return 1 / Math.max(1e-6, pxPerUnitY);
   }
-  return 1 / Math.max(1e-6, pxPerUnit * Math.max(0.05, Math.abs(upY)));
+  const zoom = (camera as { zoom?: number }).zoom ?? 1;
+  return 1 / Math.max(1e-6, zoom * Math.max(0.05, Math.abs(upY)));
 }
 
 /**

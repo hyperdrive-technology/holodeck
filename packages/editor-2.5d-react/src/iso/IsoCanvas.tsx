@@ -440,7 +440,10 @@ export function IsoCanvas({
   const [exiting, setExiting] = useState(false);
   if (prevMode !== mode) {
     setPrevMode(mode);
-    setExiting(prevMode === '3d');
+    // Into 3D: perspective anyway. Out of 3D: animate out. iso <-> 2D while
+    // an exit is still animating: keep it (OrbitRig retargets to the new pose).
+    if (mode === '3d') setExiting(false);
+    else if (prevMode === '3d') setExiting(true);
   }
   const perspective = mode === '3d' || exiting;
   const onExitDone = useCallback(() => setExiting(false), []);
