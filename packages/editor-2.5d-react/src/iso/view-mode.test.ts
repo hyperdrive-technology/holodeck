@@ -323,3 +323,16 @@ describe('pointer mapping', () => {
     expect(pressGesture({ ...d3, button: 3 })).toBeNull();
   });
 });
+
+describe('lerpFrame for an orbit turn (holodeck#355)', () => {
+  it('Q Q Q pressed during a turn keeps turning the same way (no shortest-path reversal)', () => {
+    const from = { yaw: 0.3, elevation: 0.6, fovDeg: 40 };
+    const to = { yaw: 0.3 + (3 * Math.PI) / 2, elevation: 0.6, fovDeg: 40 };
+    expect(lerpFrame(from, to, 0.5, false).yaw).toBeCloseTo(0.3 + (3 * Math.PI) / 4, 9);
+    // The mode-switch default still takes the short way.
+    const short = lerpFrame(from, to, 0.5).yaw;
+    expect(Math.cos(short)).toBeCloseTo(Math.cos(0.3 - Math.PI / 4), 9);
+    expect(Math.sin(short)).toBeCloseTo(Math.sin(0.3 - Math.PI / 4), 9);
+    expect(lerpFrame(from, to, 1, false)).toEqual(to);
+  });
+});

@@ -329,7 +329,7 @@ function OrbitRig({
     const to = a.kind === 'exit' ? flatFrameForPose(pose) : orbitFrame(orbit);
     const t = (performance.now() - a.start) / (VIEW_ANIM_SECONDS * 1000);
     if (t < 1) {
-      place(lerpFrame(a.from, to, t));
+      place(lerpFrame(a.from, to, t, a.kind !== 'turn'));
       return;
     }
     place(to);

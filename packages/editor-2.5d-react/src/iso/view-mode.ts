@@ -298,12 +298,15 @@ export function orbitFrame(orbit: OrbitPose): PerspectiveFrame {
  * the fov moves linearly in log(tan(fov / 2)), i.e. in log camera distance,
  * so the perspective grows evenly instead of all at the end.
  */
-export function lerpFrame(from: PerspectiveFrame, to: PerspectiveFrame, t: number): PerspectiveFrame {
+export function lerpFrame(from: PerspectiveFrame, to: PerspectiveFrame, t: number, shortest = true): PerspectiveFrame {
   const u = Math.min(1, Math.max(0, t));
   // Shortest way round: a yaw read back from the camera is in (-pi, pi], a
   // pose yaw grows with every Q / E, so the raw difference can be whole turns.
+  // `shortest = false` (an orbit turn, holodeck#355): both ends are orbit yaws
+  // in the same unwrapped space, and Q Q Q pressed quickly means 270 degrees
+  // one way, not 90 the other.
   const turn = 2 * Math.PI;
-  const dyaw = ((((to.yaw - from.yaw) % turn) + turn + Math.PI) % turn) - Math.PI;
+  const dyaw = shortest ? ((((to.yaw - from.yaw) % turn) + turn + Math.PI) % turn) - Math.PI : to.yaw - from.yaw;
   const fromYaw = to.yaw - dyaw;
   const a = Math.log(Math.tan((from.fovDeg * DEG) / 2));
   const b = Math.log(Math.tan((to.fovDeg * DEG) / 2));

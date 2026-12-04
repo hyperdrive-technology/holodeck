@@ -24,6 +24,12 @@ const FLAT_HEIGHT: Record<string, number> = { area: 0, label: 0.1, pipe: 0.3, el
 /** Rough vertical extent of one placement; only used to frame the camera, not to draw. */
 function placementHeight(p: IsoPlacement, def: IsoPartDefinition | undefined): number {
   if (p.height !== undefined && p.object !== 'area') return p.height;
+  // A part sized by a height param (resize handles): its height, up to the top handle.
+  const param = def?.resize?.height;
+  if (def && param) {
+    const v = p.params?.[param] ?? def.params[param]?.default;
+    if (typeof v === 'number' && Number.isFinite(v)) return Math.max(v, def.resize?.topY?.(p) ?? v + 0.4);
+  }
   const flat = FLAT_HEIGHT[p.object];
   if (flat !== undefined) return flat;
   return (def?.defaults?.height ?? DEFAULT_PART_HEIGHT) * (def?.model ? partScale(def) : 1);
@@ -135,13 +141,11 @@ export interface PerspectiveFitOptions extends FitOptions {
  * `d >= |p.r| / tanH + p.dir` (same with `u`). The smallest `d` that holds for
  * all eight corners is the exact fit for that target.
  *
- * The box centre is not the best target under perspective: the near half of
- * a large flat scene comes out bigger, so centring the box leaves a band of
- * empty floor at the top. A few passes move the target on its horizontal
- * plane (the same plane a 3D pan moves it on) until the projected corners are
- * centred, re-solving `d` each pass; the final `d` is solved for the final
- * target, so the no-clipping guarantee does not depend on how well that
- * converged.
+ * The target stays the box centre, as in `fitView`. It is also the orbit
+ * pivot: centring the projected corners instead (it fills the frame a little
+ * better, the near half of a flat plant comes out bigger) moved the pivot
+ * towards the near edge, and a Q / E turn or an orbit drag then swung the plant
+ * out of frame. Around the box centre a 180-degree turn frames the same.
  *
  * Zoom is `zoomForDistance(d)` clamped to the 3D range, so a scene too big
  * for `MIN_ZOOM` can still overflow (the same limit as the orthographic fit).
@@ -158,60 +162,26 @@ export function fitPerspectiveView(
   const rl = Math.hypot(dir[2], dir[0]) || 1;
   const r: Vector3Tuple = [dir[2] / rl, 0, -dir[0] / rl];
   const u: Vector3Tuple = [dir[1] * r[2] - dir[2] * r[1], dir[2] * r[0] - dir[0] * r[2], dir[0] * r[1] - dir[1] * r[0]];
-  // Horizontal direction that moves the target "up the screen" (away from the camera on the ground).
-  const ahead: Vector3Tuple = [-dir[0] / rl, 0, -dir[2] / rl];
-  const aheadUp = ahead[0] * u[0] + ahead[2] * u[2]; // = sin(elevation)
   const usable = 1 - 2 * margin;
   const tanV = Math.tan((fovDeg * Math.PI) / 360) * usable;
   const tanH = tanV * (viewW / Math.max(1, viewH));
-  const corners: Vector3Tuple[] = [];
-  for (const x of [box.min[0], box.max[0]]) {
-    for (const y of [box.min[1], box.max[1]]) {
-      for (const z of [box.min[2], box.max[2]]) corners.push([x, y, z]);
-    }
-  }
-  const dot = (a: Vector3Tuple, b: Vector3Tuple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const frame = (target: Vector3Tuple, p: Vector3Tuple) => {
-    const o: Vector3Tuple = [p[0] - target[0], p[1] - target[1], p[2] - target[2]];
-    return { x: dot(o, r), y: dot(o, u), along: dot(o, dir) };
-  };
-  const solve = (target: Vector3Tuple) => {
-    let d = 0;
-    for (const c of corners) {
-      const { x, y, along } = frame(target, c);
-      d = Math.max(d, Math.abs(x) / tanH + along, Math.abs(y) / tanV + along);
-    }
-    return d;
-  };
-  let target: Vector3Tuple = [
+  const target: Vector3Tuple = [
     (box.min[0] + box.max[0]) / 2,
     (box.min[1] + box.max[1]) / 2,
     (box.min[2] + box.max[2]) / 2,
   ];
-  for (let pass = 0; pass < 8; pass++) {
-    const d = solve(target);
-    if (!(d > 0)) break;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const c of corners) {
-      const { x, y, along } = frame(target, c);
-      const depth = d - along;
-      minX = Math.min(minX, x / depth);
-      maxX = Math.max(maxX, x / depth);
-      minY = Math.min(minY, y / depth);
-      maxY = Math.max(maxY, y / depth);
+  let distance = 0;
+  for (const x of [box.min[0], box.max[0]]) {
+    for (const y of [box.min[1], box.max[1]]) {
+      for (const z of [box.min[2], box.max[2]]) {
+        const o: Vector3Tuple = [x - target[0], y - target[1], z - target[2]];
+        const along = o[0] * dir[0] + o[1] * dir[1] + o[2] * dir[2];
+        const side = Math.abs(o[0] * r[0] + o[1] * r[1] + o[2] * r[2]);
+        const up = Math.abs(o[0] * u[0] + o[1] * u[1] + o[2] * u[2]);
+        distance = Math.max(distance, side / tanH + along, up / tanV + along);
+      }
     }
-    // Off-centre (tangent units) -> world shift at the target's depth.
-    const sx = ((minX + maxX) / 2) * d;
-    const sy = ((minY + maxY) / 2) * d;
-    if (Math.abs(sx) + Math.abs(sy) < 1e-6 * d) break;
-    // Seen nearly level, a ground shift barely moves things up the screen; centre sideways only.
-    const along = aheadUp > 0.15 ? sy / aheadUp : 0;
-    target = [target[0] + r[0] * sx + ahead[0] * along, target[1], target[2] + r[2] * sx + ahead[2] * along];
   }
-  const distance = solve(target);
   if (!(distance > 0) || !Number.isFinite(distance)) return { zoom: 20, target, distance: orbitDistance(20, viewH, fovDeg) };
   const zoom = clampZoomFor('3d', zoomForDistance(distance, viewH, fovDeg));
   return { zoom, target, distance: orbitDistance(zoom, viewH, fovDeg) };

@@ -94,6 +94,19 @@ describe('fitView', () => {
   });
 });
 
+describe('sceneWorldBox: parts sized by a height param', () => {
+  it('frames the param height and the top resize handle, not the default part height', () => {
+    const column = part({ w: 2, h: 2 }, {
+      params: { h: { type: 'number', label: 'Height', default: 3, min: 0.5, max: 40, step: 0.01 } },
+      resize: { height: 'h' },
+    });
+    expect(sceneWorldBox({ objects: [at('c', 'column', 0, 0, { params: { h: 12 } })] }, () => column).max[1]).toBeCloseTo(12.4);
+    expect(sceneWorldBox({ objects: [at('c', 'column', 0, 0)] }, () => column).max[1]).toBeCloseTo(3.4);
+    const custom = { ...column, resize: { height: 'h', topY: () => 20 } };
+    expect(sceneWorldBox({ objects: [at('c', 'column', 0, 0, { params: { h: 12 } })] }, () => custom).max[1]).toBe(20);
+  });
+});
+
 describe('fitPerspectiveView (3D fit, holodeck#356)', () => {
   /** NDC of every box corner for the camera the 3D rig builds from the fit (same maths as OrbitRig.place). */
   function cornersNdc(box: WorldBox, orbit: OrbitPose, w: number, h: number, fit: { zoom: number; target: Vector3Tuple }) {
@@ -130,11 +143,13 @@ describe('fitPerspectiveView (3D fit, holodeck#356)', () => {
     expect(e.maxY).toBeLessThanOrEqual(0.88 + 1e-6);
     // Tight: one axis touches the margin (it is a fit, not just "far enough").
     expect(Math.max(-e.minX, e.maxX, -e.minY, e.maxY)).toBeCloseTo(0.88, 3);
-    // Centred: the near half no longer pushes the picture down with empty floor at the top.
-    expect(e.minX + e.maxX).toBeCloseTo(0, 3);
-    expect(e.minY + e.maxY).toBeCloseTo(0, 3);
-    // The target stays on the box centre's horizontal plane (a 3D pan's plane).
-    expect(fit.target[1]).toBeCloseTo(0.05, 9);
+    // The target (and orbit pivot) is the box centre, so turning the view keeps the plant around it.
+    expect(fit.target).toEqual([0, 0.05, 0]);
+    // A 180-degree turn frames the same (the box is symmetric about its centre).
+    const behind = { ...homeOrbit, yaw: homeOrbit.yaw + Math.PI };
+    const b = extent(cornersNdc(box, behind, 1200, 600, fit));
+    expect(b.minY).toBeCloseTo(e.minY, 6);
+    expect(b.maxY).toBeCloseTo(e.maxY, 6);
   });
 
   it.each([
