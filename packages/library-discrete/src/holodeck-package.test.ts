@@ -73,6 +73,19 @@ describe('discrete package contract', () => {
     ]);
   });
 
+  // holodeck#362: no context = no resolver, so no OIP parts (not page-relative GLB paths).
+  it('a direct createDiscreteExtension() with no context installs the procedural parts only', async () => {
+    const ext = createDiscreteExtension();
+    const parts = ext.contributions['holodeck.iso.part'] as Array<{ id: string; model?: string }>;
+    expect(parts).toHaveLength(6);
+    expect(parts.every((p) => p.model === undefined)).toBe(true);
+    expect(checkExtensionMatchesManifest(DISCRETE_PACKAGE_MANIFEST, ext)).toEqual([]);
+    const host = new HolodeckHost({ name: 'test' });
+    host.registerEngine(engine);
+    await host.installPackage(manifest, { createExtension: () => createDiscreteExtension() });
+    expect(host.registry.list<{ id: string; model?: string }>('holodeck.iso.part').filter((p) => p.model)).toEqual([]);
+  });
+
   it('only swallows the "no asset base" error: other resolver errors still fail the install', () => {
     const noBase = () => { throw new HolodeckHostError('no asset base', 'INVALID_MANIFEST'); };
     expect(createDiscreteExtension({ assetUrl: noBase }).contributions['holodeck.iso.part']).toHaveLength(6);
