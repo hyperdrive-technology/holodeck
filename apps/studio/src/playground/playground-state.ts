@@ -7,6 +7,7 @@ import type { HolodeckDocument, HolodeckHost } from '@holodeck/sdk';
 import type { IsoSceneFile } from '@holodeck/editor-2.5d-react';
 import { DocumentExistsError, type DocumentStore, type VersionedDocument } from '../documents/store';
 import { withRequires } from '../host/document-checks';
+import { createPackagingLinePlayground } from '../samples/packaging-line';
 import { createProcessLinePlayground } from '../samples/process-line';
 import { createPlaygroundDocument, PLAYGROUND_DOCUMENT_ID, PLAYGROUND_DOCUMENT_NAME } from './starter';
 
@@ -42,6 +43,16 @@ export function playgroundStarter(host: HolodeckHost): HolodeckDocument<IsoScene
  */
 export function playgroundProcessSample(host: HolodeckHost): HolodeckDocument<IsoSceneFile> {
   const doc = createProcessLinePlayground(PLAYGROUND_DOCUMENT_ID, PLAYGROUND_DOCUMENT_NAME);
+  withRequires(doc, host);
+  return doc;
+}
+
+/**
+ * The packaging-line sample (discrete parts + physics) as the playground
+ * document: the Reset dialog's "Load the packaging-line sample".
+ */
+export function playgroundPackagingSample(host: HolodeckHost): HolodeckDocument<IsoSceneFile> {
+  const doc = createPackagingLinePlayground(PLAYGROUND_DOCUMENT_ID, PLAYGROUND_DOCUMENT_NAME);
   withRequires(doc, host);
   return doc;
 }

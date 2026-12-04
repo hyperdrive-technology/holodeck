@@ -29,6 +29,7 @@ export { MAX_IMPORT_BYTES, parseDocumentText, parseDocumentValue, serializeDocum
 export { metadataProblems, stampDocument, withDocumentId, withDocumentName } from '../../../apps/studio/src/documents/document-ops';
 export { createIsoDocument, DEFAULT_DOCUMENT_NAME } from '../../../apps/studio/src/documents/new-document';
 export { createPlaygroundDocument, PLAYGROUND_CONNECTION_ID } from '../../../apps/studio/src/playground/starter';
+export { createPackagingLineDocument } from '../../../apps/studio/src/samples/packaging-line';
 export { connectionConfigProblems, credentialInText } from '../../../apps/studio/src/connections/credentials';
 export {
   BRIDGE_FILE_NAME,

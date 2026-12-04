@@ -29,7 +29,9 @@ export const DISCRETE_PACKAGE_MANIFEST = parseHolodeckPackageManifest(manifestJs
  * Without one the package still installs its procedural parts, as it did
  * before the OIP models existed (holodeck#341 GPT review): the host's
  * resolver throws `INVALID_MANIFEST` for "no asset base", and only that error
- * is swallowed. An asset path that escapes the package still throws.
+ * is swallowed. An asset path that escapes the package still throws. Called
+ * with no context (no `assetUrl` at all) it leaves the OIP parts out too,
+ * rather than handing the renderer page-relative GLB paths (holodeck#362).
  */
 export function createDiscreteExtension(context?: Pick<HolodeckPackageContext, 'assetUrl'>): HolodeckExtension {
   return {
@@ -45,6 +47,7 @@ export function createDiscreteExtension(context?: Pick<HolodeckPackageContext, '
 }
 
 function oipPartsOrNone(assetUrl: ((path: string) => string) | undefined): IsoPartDefinition[] {
+  if (!assetUrl) return [];
   try {
     return createOipParts(assetUrl);
   } catch (error) {

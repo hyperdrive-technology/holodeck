@@ -12,10 +12,10 @@
  */
 
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { MeshBasicMaterial, type InstancedMesh } from 'three';
+import { useEffect, useMemo, useState } from 'react';
+import { MeshBasicMaterial } from 'three';
 import { POSE_STRIDE, type SimWorld } from '../world';
-import { CARGO_COLOR, createCargoGeometry, writeCargoInstances } from './instances';
+import { CARGO_COLOR, createCargoGeometry, createCargoMesh, writeCargoInstances } from './instances';
 
 export interface PhysicsLayerProps {
   world: SimWorld;
@@ -34,10 +34,12 @@ const INITIAL_CAPACITY = 64;
 
 export function PhysicsLayer({ world, timeScale = 1, cargoColor = CARGO_COLOR, drive = true, onFrame }: PhysicsLayerProps) {
   const [capacity, setCapacity] = useState(INITIAL_CAPACITY);
-  const mesh = useRef<InstancedMesh>(null);
   const poses = useMemo(() => new Float32Array(capacity * POSE_STRIDE), [capacity]);
   const geometry = useMemo(() => createCargoGeometry(), []);
   const material = useMemo(() => new MeshBasicMaterial({ vertexColors: true }), []);
+  // A new capacity needs a new InstancedMesh (its instance buffers are fixed-size).
+  const mesh = useMemo(() => createCargoMesh(geometry, material, capacity), [geometry, material, capacity]);
+  useEffect(() => () => mesh.dispose(), [mesh]);
   useEffect(() => () => {
     geometry.dispose();
     material.dispose();
@@ -50,22 +52,10 @@ export function PhysicsLayer({ world, timeScale = 1, cargoColor = CARGO_COLOR, d
       // Grow on the next render; draw what fits this frame.
       setCapacity((c) => Math.max(c * 2, world.cargoCount));
     }
-    const target = mesh.current;
-    if (target) {
-      const count = world.writePoses(poses);
-      writeCargoInstances(target, poses, count, world.cargoColors(), cargoColor);
-    }
+    const count = world.writePoses(poses);
+    writeCargoInstances(mesh, poses, count, world.cargoColors(), cargoColor);
     onFrame?.(world, ticks);
   });
 
-  return (
-    <instancedMesh
-      // A new capacity needs a new InstancedMesh (its instance buffers are fixed-size).
-      key={capacity}
-      ref={mesh}
-      args={[geometry, material, capacity]}
-      frustumCulled={false}
-      raycast={() => undefined}
-    />
-  );
+  return <primitive object={mesh} />;
 }

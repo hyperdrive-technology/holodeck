@@ -1,14 +1,16 @@
 /** The headless capture route: input validation and the run-mode canvas (ProcessEditor stubbed, as in EmbedRoute.test). */
 import type { HolodeckHost } from '@holodeck/sdk';
 import type { IsoPartDefinition, ProcessEditorProps } from '@holodeck/editor-2.5d-react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createIsoDocument } from '../documents/new-document';
 import { createStudioHost } from '../host/studio-host';
 import { StudioProvider, type StudioServices } from '../studio-context';
 import { NO_CHANNEL, withPart } from '../test-support';
 import { HOLODECK_KINDS } from '@holodeck/sdk';
-import { modelScene, RENDER_MODEL_PART_ID, RenderRoute } from './RenderRoute';
+import { modelScene, RENDER_MODEL_PART_ID, RENDER_SIM_PREROLL_SECONDS, RenderRoute } from './RenderRoute';
+import { createPackagingLineDocument } from '../samples/packaging-line';
+import { withRequires } from '../host/document-checks';
 import { readRenderInput, RENDER_INPUT_GLOBAL, RENDER_MODEL_FORMAT } from './render-input';
 
 const editor = vi.hoisted(() => ({ props: null as ProcessEditorProps | null }));
@@ -116,5 +118,24 @@ describe('RenderRoute', () => {
     expect(editor.props).toMatchObject({ mode: 'run', chrome: 'canvas' });
     expect(editor.props?.scene.objects.length).toBe(1);
     expect(editor.props?.registry).toBe(host.registry);
+    // No discrete parts: nothing to simulate, nothing held back.
+    expect(screen.getByTestId('render')).toHaveAttribute('data-render-simulation', 'none');
+    expect(editor.props?.sceneChildren ?? null).toBeNull();
+  });
+
+  it('simulates a scene with discrete parts first (fixed preroll, paused) and only then mounts the canvas', async () => {
+    const doc = createPackagingLineDocument('render-pl');
+    withRequires(doc, host);
+    mount({ [RENDER_INPUT_GLOBAL]: doc });
+    // Until the world exists the editor is not mounted, so no frame without the cartons can report "ready".
+    expect(screen.getByTestId('render')).toHaveAttribute('data-render-simulation', 'pending');
+    expect(screen.queryByTestId('process-editor')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('render')).toHaveAttribute('data-render-simulation', 'ready'), { timeout: 10_000 });
+    expect(editor.props?.sceneChildren).toBeTruthy();
+    // 30 s at one carton per 2 s: ~15 spawned, the eye has counted the first ones, the stop holds the queue.
+    expect(editor.props?.metrics?.spawner?.count).toBeGreaterThanOrEqual(12);
+    expect(editor.props?.metrics?.stop1?.holding).toBe(true);
+    expect(editor.props?.metrics?.pe1?.count).toBeGreaterThanOrEqual(5);
+    expect(RENDER_SIM_PREROLL_SECONDS).toBe(30);
   });
 });

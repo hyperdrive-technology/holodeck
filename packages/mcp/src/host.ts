@@ -14,6 +14,7 @@ import type { HolodeckEngine, HolodeckHost, HolodeckPackageModule, HolodeckPacka
 import { ISO_PACKAGE_MANIFEST, isoEngine, isoPackage } from '@holodeck/editor-2.5d-react';
 import { cloudPackage, CLOUD_PACKAGE_MANIFEST } from '@holodeck/library-cloud/holodeck-package';
 import { processPackage, PROCESS_PACKAGE_MANIFEST } from '@holodeck/library-process/holodeck-package';
+import { discretePackage, DISCRETE_PACKAGE_MANIFEST } from '@holodeck/library-discrete/holodeck-package';
 import { createHost, PROVIDER_PACKAGES, type StudioPackage } from './studio';
 
 export const MCP_HOST_NAME = 'holodeck-mcp';
@@ -47,10 +48,15 @@ export function nodeProcessPackage(): StudioPackage {
   return nodeAssetPackage(PROCESS_PACKAGE_MANIFEST, processPackage, 'process');
 }
 
+/** `@holodeck/library-discrete` (conveyors, sensors, the OIP robot / gantry / AGV) with package-relative asset paths. */
+export function nodeDiscretePackage(): StudioPackage {
+  return nodeAssetPackage(DISCRETE_PACKAGE_MANIFEST, discretePackage, 'discrete');
+}
+
 export const MCP_ENGINES: readonly HolodeckEngine[] = [isoEngine as HolodeckEngine];
 
 export function mcpPackages(): StudioPackage[] {
-  return [{ manifest: ISO_PACKAGE_MANIFEST, module: isoPackage }, nodeCloudPackage(), nodeProcessPackage(), ...PROVIDER_PACKAGES];
+  return [{ manifest: ISO_PACKAGE_MANIFEST, module: isoPackage }, nodeCloudPackage(), nodeProcessPackage(), nodeDiscretePackage(), ...PROVIDER_PACKAGES];
 }
 
 /** A host with every package the studio installs. */

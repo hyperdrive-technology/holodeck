@@ -46,6 +46,7 @@ import { SceneEditor } from './scene-editor';
 import {
   connectionConfigProblems,
   createIsoDocument,
+  createPackagingLineDocument,
   createPlaygroundDocument,
   serializeDocument,
   withDocumentId,
@@ -488,12 +489,12 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
     {
       title: 'Create a document',
       description:
-        'Create a .holodeck.json document: template "empty" (default) or "starter" (the playground starter: tanks, valves, mixer, labels, and a bound secret-free holodeck.sim connection). Refuses to replace an existing file unless overwrite is true. Becomes the open document.',
+        'Create a .holodeck.json document: template "empty" (default), "starter" (the playground starter: tanks, valves, mixer, labels, and a bound secret-free holodeck.sim connection) or "packaging-line" (discrete parts with physics: spawner, belt and roller conveyors, photo-eye, blade stop bound to a holodeck.sim square wave, despawner, robot and AGV; labels bound to holodeck.physics outputs). Refuses to replace an existing file unless overwrite is true. Becomes the open document.',
       tier: 'author',
       input: {
         path: docPath,
         name: z.string().min(1).max(MAX_TEXT_LENGTH).optional(),
-        template: z.enum(['empty', 'starter']).default('empty'),
+        template: z.enum(['empty', 'starter', 'packaging-line']).default('empty'),
         overwrite: z.boolean().default(false),
       },
       annotations: DESTRUCTIVE,
@@ -503,7 +504,12 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
         throw new ToolError('the playground document always exists', ['edit it with the scene tools (path "@playground"), or ask the user to press Reset in the page'], 'invalid_request');
       }
       const id = randomUUID();
-      let doc: IsoDoc = args.template === 'starter' ? withDocumentId(createPlaygroundDocument(), id) : createIsoDocument(args.name, id);
+      let doc: IsoDoc =
+        args.template === 'starter'
+          ? withDocumentId(createPlaygroundDocument(), id)
+          : args.template === 'packaging-line'
+            ? createPackagingLineDocument(id)
+            : createIsoDocument(args.name, id);
       if (args.name !== undefined) doc = withDocumentName(doc, args.name.trim() || doc.name);
       // `undefined` = replace whatever is there; `null` = the file must not exist.
       const saved = await workspace.exclusive(args.path, () => context.store.save(args.path, doc, args.overwrite ? undefined : null));

@@ -1,0 +1,182 @@
+{
+  "format": "holodeck.document.v1",
+  "id": "sample-packaging-line",
+  "name": "Packaging line",
+  "engine": "holodeck.iso",
+  "engineVersion": "1.0.0",
+  "requires": {
+    "holodeck.iso": "^1.0",
+    "holodeck.discrete": "^0.1",
+    "holodeck.sim": "^1.0",
+    "holodeck.physics": "^0.1"
+  },
+  "connections": [
+    {
+      "id": "sim",
+      "provider": "holodeck.sim",
+      "label": "Simulated controls"
+    },
+    {
+      "id": "physics",
+      "provider": "holodeck.physics",
+      "label": "Line simulation"
+    }
+  ],
+  "body": {
+    "format": "holodeck.iso.scene.v1",
+    "id": "sample-packaging-line",
+    "name": "Packaging line",
+    "gridCellSize": 1,
+    "objects": [
+      {
+        "id": "line-area",
+        "object": "area",
+        "x": 7.5,
+        "y": 0.5,
+        "width": 19,
+        "height": 6,
+        "z": -1,
+        "params": {
+          "fill": "#eef2f7",
+          "outline": "#94a3b8",
+          "outlineStyle": "dashed"
+        }
+      },
+      {
+        "id": "infeed",
+        "object": "discrete:belt-conveyor",
+        "x": 1.5,
+        "y": 0,
+        "params": {
+          "length": 4
+        }
+      },
+      {
+        "id": "accumulation",
+        "object": "discrete:roller-conveyor",
+        "x": 5.5,
+        "y": 0,
+        "params": {
+          "length": 4
+        }
+      },
+      {
+        "id": "outfeed",
+        "object": "discrete:belt-conveyor",
+        "x": 9.5,
+        "y": 0,
+        "params": {
+          "length": 4
+        }
+      },
+      {
+        "id": "spawner",
+        "object": "discrete:box-spawner",
+        "x": 0,
+        "y": 0,
+        "params": {
+          "interval": 2
+        }
+      },
+      {
+        "id": "pe1",
+        "object": "discrete:photo-eye",
+        "x": 3,
+        "y": 0
+      },
+      {
+        "id": "stop1",
+        "object": "discrete:blade-stop",
+        "x": 10,
+        "y": 0,
+        "params": {
+          "raised": true
+        },
+        "bindings": {
+          "raised": {
+            "connection": "sim",
+            "source": "square:20"
+          }
+        }
+      },
+      {
+        "id": "out",
+        "object": "discrete:despawner",
+        "x": 12,
+        "y": 0
+      },
+      {
+        "id": "robot",
+        "object": "discrete:six-axis-robot",
+        "x": 10,
+        "y": 2.5,
+        "rotation": 1.5707963267948966,
+        "params": {
+          "j1": 20,
+          "j2": -30,
+          "j3": 80,
+          "j4": 0,
+          "j5": 60,
+          "j6": 0
+        }
+      },
+      {
+        "id": "agv",
+        "object": "discrete:agv",
+        "x": 15,
+        "y": 2,
+        "rotation": 3.141592653589793,
+        "params": {
+          "lift": 0.4
+        }
+      },
+      {
+        "id": "title",
+        "object": "label",
+        "x": 6,
+        "y": -4,
+        "size": 0.8,
+        "params": {
+          "text": "Packaging line (simulated)",
+          "bold": true
+        }
+      },
+      {
+        "id": "seen-label",
+        "object": "label",
+        "x": 3,
+        "y": -2,
+        "size": 0.5,
+        "params": {
+          "text": "Seen",
+          "format": "int",
+          "bold": true
+        },
+        "bindings": {
+          "value": {
+            "connection": "physics",
+            "source": "pe1.count"
+          }
+        }
+      },
+      {
+        "id": "out-label",
+        "object": "label",
+        "x": 12,
+        "y": -2,
+        "size": 0.5,
+        "params": {
+          "text": "Out",
+          "format": "int",
+          "bold": true
+        },
+        "bindings": {
+          "value": {
+            "connection": "physics",
+            "source": "out.count"
+          }
+        }
+      }
+    ]
+  }
+}

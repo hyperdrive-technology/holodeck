@@ -25,6 +25,7 @@ import { createStudioRouter } from '../router';
 import { StudioProvider } from '../studio-context';
 import { playgroundStarter } from './playground-state';
 import { createProcessLineDocument } from '../samples/process-line';
+import { createPackagingLineDocument } from '../samples/packaging-line';
 import { createPlaygroundDocument, PLAYGROUND_DOCUMENT_ID } from './starter';
 import { setPlaygroundViewMode, VIEW_MODE_KEY } from './view-mode-pref';
 
@@ -289,6 +290,36 @@ describe('/playground', () => {
     expect(editor.mounts).toBe(2);
     expect(editor.props?.selectedId).toBeNull();
     expect(editor.props?.scene.objects.some((o) => o.object === 'process:valve-control')).toBe(true);
+  });
+
+  it('the Reset dialog loads the packaging-line sample; its Viewer runs the simulation with Run / Step / Reset', async () => {
+    const { router } = await openPlayground();
+    fireEvent.click(screen.getByRole('button', { name: /Reset/ }));
+    const dialog = await screen.findByTestId('reset-dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load the packaging-line sample' }));
+    await waitFor(async () => expect((await stored())?.body.objects).toEqual(createPackagingLineDocument('x').body.objects));
+    expect(hostDocumentProblems(host, (await stored())!)).toEqual([]);
+    // Edit tab: the layout only, no simulation.
+    expect(editor.props?.sceneChildren ?? null).toBeNull();
+    expect(screen.queryByTestId('viewer-simulation')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Viewer/ }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'viewer' }));
+    // Rapier loads (WASM, inlined) and the world is built from the scene's discrete parts.
+    const controls = await screen.findByTestId('viewer-simulation', {}, { timeout: 10_000 });
+    expect(editor.props?.sceneChildren).toBeTruthy();
+    // The parts' own outputs reach the canvas (merged into its metrics).
+    await waitFor(() => expect(editor.props?.metrics?.pe1).toMatchObject({ blocked: expect.any(Boolean), count: expect.any(Number) }));
+    expect(controls).toHaveAttribute('data-sim-paused', 'false');
+    fireEvent.click(screen.getByTestId('sim-step'));
+    await waitFor(() => expect(controls).toHaveAttribute('data-sim-paused', 'true'));
+    // The spawner drops its first carton on the first tick: the physics provider publishes it.
+    await waitFor(() => expect(editor.props?.metrics?.spawner?.count).toBe(1));
+    fireEvent.click(screen.getByTestId('sim-run'));
+    await waitFor(() => expect(controls).toHaveAttribute('data-sim-paused', 'false'));
+    fireEvent.click(screen.getByTestId('sim-reset'));
+    // Leaving the Viewer stops the simulation.
+    fireEvent.click(screen.getByRole('tab', { name: /Edit/ }));
+    await waitFor(() => expect(editor.props?.sceneChildren ?? null).toBeNull());
   });
 
   it('Reset can be cancelled', async () => {

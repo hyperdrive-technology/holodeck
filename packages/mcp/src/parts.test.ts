@@ -31,4 +31,35 @@ describe('parts', () => {
     expect(similarParts(host, 'big valve')).toContain('valve');
     expect(similarParts(host, 'zz')).toEqual([]);
   });
+
+  it('lists the discrete parts and describes their simulation (inputs, outputs, provider source)', async () => {
+    const host = await testHost();
+    const { parts } = listParts(host, { limit: 500, offset: 0 });
+    const discrete = parts.filter((p) => p.package === 'holodeck.discrete').map((p) => p.id);
+    expect(discrete).toEqual([
+      'discrete:belt-conveyor',
+      'discrete:roller-conveyor',
+      'discrete:box-spawner',
+      'discrete:despawner',
+      'discrete:photo-eye',
+      'discrete:blade-stop',
+      'discrete:six-axis-robot',
+      'discrete:gantry',
+      'discrete:agv',
+    ]);
+    const eye = partDetail(host, 'discrete:photo-eye');
+    expect(eye.simulation).toEqual({
+      provider: 'holodeck.physics',
+      inputs: [],
+      outputs: { blocked: { type: 'boolean', label: 'Beam blocked' }, count: { type: 'number', label: 'Cartons seen' } },
+      source: '<placementId>.<output>',
+    });
+    expect(partDetail(host, 'discrete:belt-conveyor').simulation?.inputs).toEqual(['running', 'speed', 'accel', 'color']);
+    // The OIP models are static: params drive their joints, no simulation.
+    const robot = partDetail(host, 'discrete:six-axis-robot');
+    expect(robot.simulation).toBeUndefined();
+    expect(robot.hasModel).toBe(true);
+    expect(robot.animNodes.j2).toEqual({ node: 'anim.j2', animator: 'discrete:joint' });
+    expect(partDetail(host, 'tank').simulation).toBeUndefined();
+  });
 });

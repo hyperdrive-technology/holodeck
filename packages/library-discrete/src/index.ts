@@ -45,3 +45,4 @@ export { DISCRETE_PARAM_SPECS, createDiscreteScene, discreteParams, discretePhys
 export { DISCRETE_PACKAGE_MANIFEST, createDiscreteExtension, discretePackage } from './holodeck-package';
 export { DISCRETE_ANIMATORS, JOINT_ANIMATOR, SLIDE_ANIMATOR, clampToRange } from './animators';
 export { AGV, GANTRY, OIP_MODEL_CONTRACTS, SIX_AXIS_ROBOT, createOipParts, oipModelPath } from './oip-parts';
+export { mergeOutputs, useIsoSimulation, type IsoSimulation, type IsoSimulationOptions } from './simulation';
