@@ -57,6 +57,7 @@ import {
   orbitFrame,
   orbitFromPose,
   ORBIT_FOV_DEG,
+  resetOrbit,
   perspectiveClip,
   prefersReducedMotion,
   viewTransition,
@@ -321,6 +322,20 @@ function OrbitRig({
     anim.current = { kind: 'turn', from: current.current, start: performance.now() };
     releaseHold.current ??= tracker?.hold() ?? null;
   }, [animateKey]);
+
+  // An orbit change WITHOUT a key bump while a turn runs is the user taking over (an orbit drag,
+  // a host setting the orbit): the turn stops and the camera follows the live orbit at once, so a
+  // drag started mid-turn is glued to the pointer (review of holodeck#364). Declared after the key
+  // effect, which runs first in the same commit; a bump that came with the change is not a takeover.
+  const keyAtOrbit = useRef(animateKey);
+  useLayoutEffect(() => {
+    const bumped = keyAtOrbit.current !== animateKey;
+    keyAtOrbit.current = animateKey;
+    if (bumped || anim.current?.kind !== 'turn') return;
+    anim.current = null;
+    releaseHold.current?.();
+    releaseHold.current = null;
+  }, [orbit.yaw, orbit.elevation]);
 
   // The exit's hold ends once the orthographic camera is the default again.
   useEffect(() => {
@@ -649,7 +664,7 @@ export function IsoCanvas({
             type="button"
             onClick={() => {
               setOwnTurns((n) => n + 1);
-              setOrbit(orbitFromPose(pose));
+              setOrbit(resetOrbit(orbit, pose));
             }}
           >
             reset view

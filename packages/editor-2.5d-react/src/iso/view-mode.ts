@@ -178,6 +178,19 @@ export function rotateOrbit(orbit: OrbitPose, direction: 1 | -1): OrbitPose {
   return { ...orbit, yaw: orbit.yaw + direction * (Math.PI / 2) };
 }
 
+/**
+ * "Reset view" in 3D: back to the direction 3D was entered from (`orbitFromPose`), with the yaw
+ * moved by whole turns to the one nearest `current`. Q / E add up unwrapped yaw (four presses =
+ * one revolution), and the reset animation interpolates unwrapped yaw, so without this a reset
+ * after four Q presses would spin a full circle back to where it already looks (review of
+ * holodeck#364).
+ */
+export function resetOrbit(current: OrbitPose, pose: IsoPose): OrbitPose {
+  const home = orbitFromPose(pose);
+  const turn = 2 * Math.PI;
+  return { ...home, yaw: home.yaw + turn * Math.round((current.yaw - home.yaw) / turn) };
+}
+
 /** Unit vector from the target to the camera. */
 export function orbitDirection(orbit: { yaw: number; elevation: number }): Vector3Tuple {
   const c = Math.cos(orbit.elevation);

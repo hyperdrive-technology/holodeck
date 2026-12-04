@@ -123,6 +123,8 @@ async function pendingMs(page: Page, act: () => Promise<void>): Promise<number> 
 }
 
 const orbitYaw = async (page: Page) => Number((await canvasAttr(page, 'data-orbit')).split(',')[0]);
+/** Same direction (yaw equal modulo whole turns). */
+const expectSameYaw = (a: number, b: number) => expect(Math.cos(a - b)).toBeCloseTo(1, 6);
 
 describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
   it('iso -> 3d -> iso: animates, settles, and comes back to the same picture; 2D and 3D shots for review', async () => {
@@ -265,8 +267,11 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
       const turned = await shot(page, 'reset-before');
 
       // Reset view animates back to the direction 3D was entered from.
+      const beforeReset = await orbitYaw(page);
       const heldReset = await pendingMs(page, () => page.getByRole('button', { name: 'reset view' }).click());
-      expect(await orbitYaw(page)).toBeCloseTo(yaw0, 4);
+      expectSameYaw(await orbitYaw(page), yaw0);
+      // The short way back (90 degrees after three E presses), not 270 the long way round.
+      expect(Math.abs((await orbitYaw(page)) - beforeReset)).toBeCloseTo(Math.PI / 2, 4);
       expect(heldReset).toBeGreaterThanOrEqual(360);
 
       // An orbit drag is not animated: it settles as soon as the drag ends (glued to the pointer).
@@ -289,7 +294,7 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
         await page.keyboard.press('KeyE');
         await settle(page);
       }
-      expect(await orbitYaw(page)).toBeCloseTo(yaw0 - (3 * Math.PI) / 2, 4);
+      expectSameYaw(await orbitYaw(page), yaw0 - (3 * Math.PI) / 2);
       expect(meanDiff(turned, await shot(page, 'reset-before-reduced'))).toBeLessThan(0.5);
     } finally {
       await page.close();

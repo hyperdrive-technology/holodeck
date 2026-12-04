@@ -8,6 +8,7 @@ import {
   isViewMode,
   orbitFromPose,
   poseViewMode,
+  resetOrbit,
   rotateOrbit,
   switchViewMode,
   VIEW_MODES,
@@ -1211,7 +1212,7 @@ export function ProcessEditor({
           onResetView={() => {
             userMovedView.current = true;
             setOrbitTurns((n) => n + 1);
-            setOrbit(orbitFromPose(viewNow.current.pose));
+            setOrbit(resetOrbit(viewNow.current.orbit, viewNow.current.pose));
           }}
           onHelp={() => setHelpOpen((open) => !open)}
         /> : null}
