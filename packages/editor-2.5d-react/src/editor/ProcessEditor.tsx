@@ -24,7 +24,7 @@ import { EditorLayer } from './EditorLayer';
 import { clampZoom, WHEEL_ZOOM_STEP } from '../iso/pan';
 import { renderState, useRevision } from '../iso/render-signal';
 import { useWebGPUSupport } from '../iso/use-webgpu';
-import { fitView, sceneWorldBox } from './fit';
+import { fitPerspectiveView, fitView, sceneWorldBox } from './fit';
 import { armedPart, hostPlacingAction } from './placing-sync';
 import {
   committedScene,
@@ -208,9 +208,6 @@ export interface ProcessEditorProps {
   sceneChildren?: ReactNode;
 }
 
-/** Zoom factor on fit-to-scene in 3D: perspective enlarges the near corners of the box (see fitScene). */
-const PERSPECTIVE_FIT_FACTOR = 0.8;
-
 /** How many times `exportImage` restarts a capture that live data changed under (holodeck#159). */
 const EXPORT_ATTEMPTS = 3;
 
@@ -265,6 +262,8 @@ export function ProcessEditor({
   const [viewModeState, setViewModeState] = useState<ViewMode>(initialMode);
   const viewMode = effectiveViewMode(viewModeState, pose);
   const [orbit, setOrbit] = useState<OrbitPose>(() => orbitFromPose(pose));
+  // Bumped with an orbit change that should animate (Q / E, reset view; IsoCanvas `orbitAnimationKey`).
+  const [orbitTurns, setOrbitTurns] = useState(0);
   const [target, setTarget] = useState<Vector3Tuple>(() => initialCamera.current?.target ?? sceneTarget(scene, registry));
   const [helpOpen, setHelpOpen] = useState(false);
   const [sideTab, setSideTab] = useState<'parts' | 'layers'>('parts');
@@ -307,13 +306,15 @@ export function ProcessEditor({
     (target: IsoSceneFile) => {
       if (!view || target.objects.length === 0) return null;
       const box = sceneWorldBox(target, (id) => registry.get<IsoPartDefinition>(HOLODECK_KINDS.isoPart, id));
-      // Framed for the pose the fit lands on: the iso home, or top-down in 2D.
-      const fit = fitView(box, homeForView(), view.w, view.h);
-      // fitView frames an orthographic projection. Under perspective the
-      // corners nearest the camera come out larger, so leave more room.
-      return viewModeRef.current === '3d' ? { ...fit, zoom: fit.zoom * PERSPECTIVE_FIT_FACTOR } : fit;
+      // Framed for the view the fit lands on: the iso home, top-down in 2D, or
+      // in 3D the orbit from the home pose with a real perspective fit (holodeck#356).
+      if (viewModeRef.current === '3d') {
+        const { zoom, target } = fitPerspectiveView(box, orbitFromPose(home), view.w, view.h);
+        return { zoom, target };
+      }
+      return fitView(box, homeForView(), view.w, view.h);
     },
-    [view, registry, homeForView],
+    [view, registry, homeForView, home],
   );
 
   // Fit when the scene id first appears (mount, or the host swapping documents).
@@ -437,8 +438,10 @@ export function ProcessEditor({
   const rotateView = useCallback((direction: 1 | -1) => {
     userMovedView.current = true;
     cameraDirty.current = true;
-    if (viewNow.current.viewMode === '3d') setOrbit((o) => rotateOrbit(o, direction));
-    else setPose((p) => rotatePose(p, direction));
+    if (viewNow.current.viewMode === '3d') {
+      setOrbitTurns((n) => n + 1);
+      setOrbit((o) => rotateOrbit(o, direction));
+    } else setPose((p) => rotatePose(p, direction));
   }, []);
 
   // view -> onCameraChange, only for user gestures, once the view has been still for a moment.
@@ -1131,6 +1134,7 @@ export function ProcessEditor({
                 userMovedView.current = true;
                 setOrbit(o);
               }}
+              orbitAnimationKey={orbitTurns}
               showControls={false}
               cursor={cursor}
               registry={registry}
@@ -1206,6 +1210,7 @@ export function ProcessEditor({
           onViewMode={userViewMode}
           onResetView={() => {
             userMovedView.current = true;
+            setOrbitTurns((n) => n + 1);
             setOrbit(orbitFromPose(viewNow.current.pose));
           }}
           onHelp={() => setHelpOpen((open) => !open)}

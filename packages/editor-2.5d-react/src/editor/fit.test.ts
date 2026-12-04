@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { initialIsoPose } from '../iso/pose';
 import type { IsoPlacement } from '../iso/scene';
 import type { IsoPartDefinition } from '../registry/types';
-import { fitView, sceneWorldBox } from './fit';
+import { PerspectiveCamera, Vector3, type Vector3Tuple } from 'three';
+import { MAX_ZOOM_3D, orbitCameraPosition, orbitDistance, orbitFromPose, ORBIT_FOV_DEG, perspectiveClip, type OrbitPose } from '../iso/view-mode';
+import { fitPerspectiveView, fitView, MIN_ZOOM, sceneWorldBox, type WorldBox } from './fit';
 
 const home = initialIsoPose(18);
 const at = (id: string, object: string, x: number, y: number, extra: Partial<IsoPlacement> = {}): IsoPlacement => ({
@@ -89,5 +91,76 @@ describe('fitView', () => {
   it('works top-down', () => {
     const top = { ...home, radius: 0 };
     expect(Number.isFinite(fitView(box, top, 1000, 800).zoom)).toBe(true);
+  });
+});
+
+describe('fitPerspectiveView (3D fit, holodeck#356)', () => {
+  /** NDC of every box corner for the camera the 3D rig builds from the fit (same maths as OrbitRig.place). */
+  function cornersNdc(box: WorldBox, orbit: OrbitPose, w: number, h: number, fit: { zoom: number; target: Vector3Tuple }) {
+    const distance = orbitDistance(fit.zoom, h);
+    const cam = new PerspectiveCamera(ORBIT_FOV_DEG, w / h, perspectiveClip(distance).near, perspectiveClip(distance).far);
+    cam.position.set(...orbitCameraPosition(fit.target, orbit, distance));
+    cam.lookAt(...fit.target);
+    cam.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+    const out: Vector3[] = [];
+    for (const x of [box.min[0], box.max[0]]) {
+      for (const y of [box.min[1], box.max[1]]) {
+        for (const z of [box.min[2], box.max[2]]) out.push(new Vector3(x, y, z).project(cam));
+      }
+    }
+    return out;
+  }
+  const extent = (ndc: Vector3[]) => ({
+    minX: Math.min(...ndc.map((p) => p.x)),
+    maxX: Math.max(...ndc.map((p) => p.x)),
+    minY: Math.min(...ndc.map((p) => p.y)),
+    maxY: Math.max(...ndc.map((p) => p.y)),
+  });
+  const homeOrbit = orbitFromPose(home);
+
+  it('the review case: a large flat scene in 1200 x 600 keeps every corner inside the margin (the 0.8 factor put one at y = -1.099)', () => {
+    const box: WorldBox = { min: [-10, 0, -10], max: [10, 0.1, 10] };
+    const fit = fitPerspectiveView(box, homeOrbit, 1200, 600);
+    const e = extent(cornersNdc(box, homeOrbit, 1200, 600, fit));
+    // Inside the frustum, with the 6% margin (NDC 0.88) on every side.
+    expect(e.minX).toBeGreaterThanOrEqual(-0.88 - 1e-6);
+    expect(e.maxX).toBeLessThanOrEqual(0.88 + 1e-6);
+    expect(e.minY).toBeGreaterThanOrEqual(-0.88 - 1e-6);
+    expect(e.maxY).toBeLessThanOrEqual(0.88 + 1e-6);
+    // Tight: one axis touches the margin (it is a fit, not just "far enough").
+    expect(Math.max(-e.minX, e.maxX, -e.minY, e.maxY)).toBeCloseTo(0.88, 3);
+    // Centred: the near half no longer pushes the picture down with empty floor at the top.
+    expect(e.minX + e.maxX).toBeCloseTo(0, 3);
+    expect(e.minY + e.maxY).toBeCloseTo(0, 3);
+    // The target stays on the box centre's horizontal plane (a 3D pan's plane).
+    expect(fit.target[1]).toBeCloseTo(0.05, 9);
+  });
+
+  it.each([
+    ['tall narrow view', 400, 900, { min: [-3, 0, -3], max: [3, 6, 3] }],
+    ['wide view, long row', 1600, 500, { min: [-20, 0, -2], max: [20, 3.2, 2] }],
+    ['deep scene from a low orbit', 1000, 700, { min: [-4, 0, -40], max: [4, 2, 40] }],
+  ] as const)('%s: every corner inside the frustum', (_name, w, h, b) => {
+    const box: WorldBox = { min: [...b.min], max: [...b.max] };
+    for (const orbit of [homeOrbit, { yaw: 2.1, elevation: 0.2 }, { yaw: -0.4, elevation: 1.4 }]) {
+      const fit = fitPerspectiveView(box, orbit, w, h);
+      expect(fit.zoom).toBeGreaterThan(MIN_ZOOM); // not clamped: the guarantee only holds inside the zoom range
+      const e = extent(cornersNdc(box, orbit, w, h, fit));
+      for (const v of [e.minX, e.minY]) expect(v).toBeGreaterThanOrEqual(-0.88 - 1e-6);
+      for (const v of [e.maxX, e.maxY]) expect(v).toBeLessThanOrEqual(0.88 + 1e-6);
+    }
+  });
+
+  it('a tiny scene clamps to the 3D zoom range instead of filling the view with one valve', () => {
+    const fit = fitPerspectiveView({ min: [0, 0, 0], max: [0.1, 0.1, 0.1] }, homeOrbit, 800, 600);
+    expect(fit.zoom).toBe(MAX_ZOOM_3D);
+  });
+
+  it('the old fit (ortho fit x 0.8) clipped this scene, so the case above is a real regression test', () => {
+    const box: WorldBox = { min: [-10, 0, -10], max: [10, 0.1, 10] };
+    const old = fitView(box, home, 1200, 600).zoom * 0.8;
+    const e = extent(cornersNdc(box, homeOrbit, 1200, 600, { zoom: old, target: [0, 0.05, 0] }));
+    expect(e.minY).toBeLessThan(-1); // the bug: the near corner fell off the bottom
   });
 });

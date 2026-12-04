@@ -198,12 +198,16 @@ function IsoRig({
 }
 
 /**
- * Drives the perspective camera: the steady 3D view, and the two mode-switch
- * animations (view-mode.ts `lerpFrame`):
+ * Drives the perspective camera: the steady 3D view, and three animations
+ * (view-mode.ts `lerpFrame`):
  * - enter (-> 3d): from the orthographic camera's direction at a near-flat
  *   fov to the orbit at `ORBIT_FOV_DEG`, keeping the scale at the target;
  * - exit (3d -> iso / 2d): back to the pose's direction at the flat fov,
- *   then `onExitDone` lets IsoCanvas swap to the orthographic camera.
+ *   then `onExitDone` lets IsoCanvas swap to the orthographic camera;
+ * - turn (holodeck#355): an orbit change the host asked to animate by bumping
+ *   `animateKey` together with it (Q / E, reset view). It is an explicit
+ *   request, not a guess from the size of the change, so an orbit drag (many
+ *   small changes, no key bump) stays glued to the pointer.
  * The rendered-signal hold of an exit lasts until that swap has happened.
  * No damping / inertia: when no animation runs, a frame changes nothing, so
  * the rendered signal settles.
@@ -217,6 +221,7 @@ function OrbitRig({
   orbit,
   zoom,
   target,
+  animateKey,
   onExitDone,
 }: {
   camera: PerspectiveCamera;
@@ -227,13 +232,15 @@ function OrbitRig({
   orbit: OrbitPose;
   zoom: number;
   target: Vector3Tuple;
+  /** Bumped by the host together with an orbit change that should animate (see the turn animation above). */
+  animateKey: number;
   onExitDone: () => void;
 }) {
   const height = useThree((state) => state.size.height);
   const tracker = useContext(RenderTrackerContext);
   const releaseHold = useRef<(() => void) | null>(null);
   useEffect(() => () => releaseHold.current?.(), []);
-  const anim = useRef<{ kind: 'enter' | 'exit'; from: PerspectiveFrame; start: number } | null>(null);
+  const anim = useRef<{ kind: 'enter' | 'exit' | 'turn'; from: PerspectiveFrame; start: number } | null>(null);
   const current = useRef<PerspectiveFrame>(orbitFrame(orbit));
   const prevMode = useRef<ViewMode | null>(null);
   const exitDone = useRef(onExitDone);
@@ -289,6 +296,22 @@ function OrbitRig({
     // Only a mode change starts an animation; orbit / pose are read live in useFrame.
   }, [mode]);
 
+  // An animated orbit change (Q / E, reset view): from wherever the camera is
+  // now (mid-turn included, so a second Q continues smoothly) to the live orbit.
+  const lastAnimateKey = useRef(animateKey);
+  useLayoutEffect(() => {
+    if (lastAnimateKey.current === animateKey) return;
+    lastAnimateKey.current = animateKey;
+    // Only in steady 3D: an enter animation already heads for the live orbit, an exit leaves it.
+    if (mode !== '3d' || !perspective || (anim.current && anim.current.kind !== 'turn')) return;
+    if (prefersReducedMotion()) {
+      anim.current = null; // useFrame places the new orbit directly
+      return;
+    }
+    anim.current = { kind: 'turn', from: current.current, start: performance.now() };
+    releaseHold.current ??= tracker?.hold() ?? null;
+  }, [animateKey]);
+
   // The exit's hold ends once the orthographic camera is the default again.
   useEffect(() => {
     if (perspective || anim.current) return;
@@ -303,7 +326,7 @@ function OrbitRig({
       place(orbitFrame(orbit));
       return;
     }
-    const to = a.kind === 'enter' ? orbitFrame(orbit) : flatFrameForPose(pose);
+    const to = a.kind === 'exit' ? flatFrameForPose(pose) : orbitFrame(orbit);
     const t = (performance.now() - a.start) / (VIEW_ANIM_SECONDS * 1000);
     if (t < 1) {
       place(lerpFrame(a.from, to, t));
@@ -359,6 +382,15 @@ export interface IsoCanvasProps {
   /** 3D camera direction around `target`. Controlled when set, else internal (set from the pose on each switch to 3D). */
   orbit?: OrbitPose;
   onOrbitChange?: (orbit: OrbitPose) => void;
+  /**
+   * Bump (any new value) in the same update as an `orbit` change to animate
+   * the camera to the new orbit instead of jumping: Q / E turns and "reset
+   * view" (holodeck#355). Drags never bump it, so they stay glued to the
+   * pointer. Instant under `prefers-reduced-motion`; the rendered signal is
+   * held until the turn lands. IsoCanvas's own "reset view" button does this
+   * itself.
+   */
+  orbitAnimationKey?: number;
   /** Hide the view toggle (Iso | 2D | 3D) and rotate / reset buttons. Snapshot renders turn this off. */
   showControls?: boolean;
   /** Idle cursor. While a pan is in progress the canvas shows `grabbing`. */
@@ -410,6 +442,7 @@ export function IsoCanvas({
   onViewModeChange,
   orbit: orbitProp,
   onOrbitChange,
+  orbitAnimationKey = 0,
   showControls = true,
   cursor,
   showGrid = true,
@@ -434,6 +467,8 @@ export function IsoCanvas({
   const [orbitInternal, setOrbitInternal] = useState<OrbitPose>(() => orbitFromPose(pose));
   const orbit = orbitProp ?? orbitInternal;
   const setOrbit = onOrbitChange ?? setOrbitInternal;
+  // The built-in "reset view" button's own animation requests, added to the host's key.
+  const [ownTurns, setOwnTurns] = useState(0);
   // The perspective camera shows in 3D and during the 3D -> iso / 2D animation
   // (`exiting`, cleared by OrbitRig when it lands). Adjusted while rendering
   // (React's "storing information from previous renders" pattern), so the
@@ -550,6 +585,7 @@ export function IsoCanvas({
           orbit={orbit}
           zoom={zoom}
           target={target}
+          animateKey={orbitAnimationKey + ownTurns}
           onExitDone={onExitDone}
         />
         {captureRef ? <SceneCapture captureRef={captureRef} /> : null}
@@ -599,7 +635,13 @@ export function IsoCanvas({
         </div>
         {mode === '3d' ? (
           // Rotation in 3D is a drag; "reset view" goes back to the direction 3D was entered from.
-          <button type="button" onClick={() => setOrbit(orbitFromPose(pose))}>
+          <button
+            type="button"
+            onClick={() => {
+              setOwnTurns((n) => n + 1);
+              setOrbit(orbitFromPose(pose));
+            }}
+          >
             reset view
           </button>
         ) : (
