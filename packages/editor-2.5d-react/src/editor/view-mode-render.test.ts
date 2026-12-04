@@ -252,6 +252,7 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
     const page = await open('mode=run&view=3d');
     try {
       const yaw0 = await orbitYaw(page);
+      const box0 = (await page.locator('canvas').boundingBox())!;
       await shot(page, 'labels-side-0');
       // E turns the orbit by -90 degrees and animates: the rendered signal is held for the whole turn.
       const held = await pendingMs(page, () => page.keyboard.press('KeyE'));
@@ -274,8 +275,31 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
       expect(Math.abs((await orbitYaw(page)) - beforeReset)).toBeCloseTo(Math.PI / 2, 4);
       expect(heldReset).toBeGreaterThanOrEqual(360);
 
+      // A drag started mid-turn takes over from the orientation on screen, not the turn's destination
+      // (review of holodeck#364: it jumped ~90 degrees). The drag starts within a frame or two of E, so
+      // the camera has turned only a little; the destination would be yaw - pi/2 + the drag.
+      {
+        const yawBefore = await orbitYaw(page);
+        const cx = box0.x + box0.width / 2;
+        const cy = box0.y + box0.height / 2;
+        await page.keyboard.press('KeyE');
+        await animationFrames(page, 1);
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx + 5, cy);
+        await page.mouse.move(cx + 10, cy);
+        await page.mouse.up();
+        await settle(page);
+        const dragged = 10 * 0.008; // ORBIT_RAD_PER_PX
+        // Not the destination (fails if the drag jumped), and the drag itself applied.
+        expect(await orbitYaw(page)).toBeGreaterThan(yawBefore - Math.PI / 2 + dragged + 0.15);
+        // Back to the home direction for the reduced-motion checks below.
+        await page.getByRole('button', { name: 'reset view' }).click();
+        await settle(page);
+      }
+
       // An orbit drag is not animated: it settles as soon as the drag ends (glued to the pointer).
-      const box = (await page.locator('canvas').boundingBox())!;
+      const box = box0;
       await drag(page, [box.x + box.width / 2, box.y + box.height / 2], [80, 0]);
 
       // Reduced motion switched on mid-turn: the next (instant) turn releases the cut-short turn's

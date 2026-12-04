@@ -57,6 +57,7 @@ import {
   orbitFrame,
   orbitFromPose,
   ORBIT_FOV_DEG,
+  clampOrbit,
   resetOrbit,
   perspectiveClip,
   prefersReducedMotion,
@@ -223,6 +224,7 @@ function OrbitRig({
   zoom,
   target,
   animateKey,
+  onTakeover,
   onExitDone,
 }: {
   camera: PerspectiveCamera;
@@ -235,6 +237,8 @@ function OrbitRig({
   target: Vector3Tuple;
   /** Bumped by the host together with an orbit change that should animate (see the turn animation above). */
   animateKey: number;
+  /** A drag (or host) took over mid-turn: the orbit it should continue from (see the takeover effect). */
+  onTakeover: (orbit: OrbitPose) => void;
   onExitDone: () => void;
 }) {
   const height = useThree((state) => state.size.height);
@@ -324,18 +328,40 @@ function OrbitRig({
   }, [animateKey]);
 
   // An orbit change WITHOUT a key bump while a turn runs is the user taking over (an orbit drag,
-  // a host setting the orbit): the turn stops and the camera follows the live orbit at once, so a
-  // drag started mid-turn is glued to the pointer (review of holodeck#364). Declared after the key
-  // effect, which runs first in the same commit; a bump that came with the change is not a takeover.
+  // a host setting the orbit): the turn stops, and the change is re-based on what is ON SCREEN:
+  // the drag hook applies its delta to the requested orbit (the turn's destination), which would
+  // jump the camera there (review of holodeck#364). `onTakeover` hands the re-based orbit back
+  // to the host; `override` shows it until that orbit arrives as a prop.
+  // Declared after the key effect, which runs first in the same commit; a bump that came with
+  // the change (Q / E, reset) is not a takeover.
   const keyAtOrbit = useRef(animateKey);
+  const orbitAtCommit = useRef(orbit);
+  const override = useRef<OrbitPose | null>(null);
+  const takeover = useRef(onTakeover);
+  takeover.current = onTakeover;
   useLayoutEffect(() => {
+    if (override.current) {
+      const done = override.current.yaw === orbit.yaw && override.current.elevation === orbit.elevation;
+      override.current = null;
+      if (done) return;
+    }
     const bumped = keyAtOrbit.current !== animateKey;
-    keyAtOrbit.current = animateKey;
     if (bumped || anim.current?.kind !== 'turn') return;
+    const prev = orbitAtCommit.current;
+    const shown = current.current;
+    const next = clampOrbit({ yaw: shown.yaw + (orbit.yaw - prev.yaw), elevation: shown.elevation + (orbit.elevation - prev.elevation) });
     anim.current = null;
     releaseHold.current?.();
     releaseHold.current = null;
+    override.current = next;
+    takeover.current(next);
   }, [orbit.yaw, orbit.elevation]);
+  // The key and orbit as of the last commit, updated on EVERY commit (after the effect above), so
+  // a bump that changed no orbit (reset view while already home) does not read as a bump later.
+  useLayoutEffect(() => {
+    keyAtOrbit.current = animateKey;
+    orbitAtCommit.current = orbit;
+  });
 
   // The exit's hold ends once the orthographic camera is the default again.
   useEffect(() => {
@@ -348,7 +374,7 @@ function OrbitRig({
     if (!perspective) return;
     const a = anim.current;
     if (!a) {
-      place(orbitFrame(orbit));
+      place(orbitFrame(override.current ?? orbit));
       return;
     }
     const to = a.kind === 'exit' ? flatFrameForPose(pose) : orbitFrame(orbit);
@@ -611,6 +637,7 @@ export function IsoCanvas({
           zoom={zoom}
           target={target}
           animateKey={orbitAnimationKey + ownTurns}
+          onTakeover={setOrbit}
           onExitDone={onExitDone}
         />
         {captureRef ? <SceneCapture captureRef={captureRef} /> : null}
