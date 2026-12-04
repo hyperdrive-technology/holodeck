@@ -224,6 +224,7 @@ function OrbitRig({
   zoom,
   target,
   animateKey,
+  dragMark,
   onTakeover,
   onExitDone,
 }: {
@@ -237,7 +238,9 @@ function OrbitRig({
   target: Vector3Tuple;
   /** Bumped by the host together with an orbit change that should animate (see the turn animation above). */
   animateKey: number;
-  /** A drag (or host) took over mid-turn: the orbit it should continue from (see the takeover effect). */
+  /** Set by the orbit-drag callback before its orbit change commits; cleared after every commit. */
+  dragMark: { current: boolean };
+  /** An orbit drag took over mid-turn: the orbit it should continue from (see the takeover effect). */
   onTakeover: (orbit: OrbitPose) => void;
   onExitDone: () => void;
 }) {
@@ -327,11 +330,13 @@ function OrbitRig({
     releaseHold.current ??= tracker?.hold() ?? null;
   }, [animateKey]);
 
-  // An orbit change WITHOUT a key bump while a turn runs is the user taking over (an orbit drag,
-  // a host setting the orbit): the turn stops, and the change is re-based on what is ON SCREEN:
-  // the drag hook applies its delta to the requested orbit (the turn's destination), which would
-  // jump the camera there (review of holodeck#364). `onTakeover` hands the re-based orbit back
-  // to the host; `override` shows it until that orbit arrives as a prop.
+  // An orbit change WITHOUT a key bump while a turn runs stops the turn. Two kinds:
+  // - an orbit DRAG (`dragMark`, set by IsoCanvas's pan hook callback): the drag hook applies its
+  //   delta to the requested orbit (the turn's destination), which would jump the camera there, so
+  //   the delta is re-based on what is ON SCREEN (review of holodeck#364). `onTakeover` hands the
+  //   re-based orbit back to the host; `override` shows it until that orbit arrives as a prop.
+  // - anything else (fit, a host setting the orbit) is absolute: the camera goes straight there
+  //   (re-basing it left Fit up to 90 degrees off home, review of holodeck#364).
   // Declared after the key effect, which runs first in the same commit; a bump that came with
   // the change (Q / E, reset) is not a takeover.
   const keyAtOrbit = useRef(animateKey);
@@ -347,12 +352,13 @@ function OrbitRig({
     }
     const bumped = keyAtOrbit.current !== animateKey;
     if (bumped || anim.current?.kind !== 'turn') return;
-    const prev = orbitAtCommit.current;
-    const shown = current.current;
-    const next = clampOrbit({ yaw: shown.yaw + (orbit.yaw - prev.yaw), elevation: shown.elevation + (orbit.elevation - prev.elevation) });
     anim.current = null;
     releaseHold.current?.();
     releaseHold.current = null;
+    if (!dragMark.current) return;
+    const prev = orbitAtCommit.current;
+    const shown = current.current;
+    const next = clampOrbit({ yaw: shown.yaw + (orbit.yaw - prev.yaw), elevation: shown.elevation + (orbit.elevation - prev.elevation) });
     override.current = next;
     takeover.current(next);
   }, [orbit.yaw, orbit.elevation]);
@@ -361,6 +367,7 @@ function OrbitRig({
   useLayoutEffect(() => {
     keyAtOrbit.current = animateKey;
     orbitAtCommit.current = orbit;
+    dragMark.current = false;
   });
 
   // The exit's hold ends once the orthographic camera is the default again.
@@ -518,6 +525,7 @@ export function IsoCanvas({
   const [orbitInternal, setOrbitInternal] = useState<OrbitPose>(() => orbitFromPose(pose));
   const orbit = orbitProp ?? orbitInternal;
   const setOrbit = onOrbitChange ?? setOrbitInternal;
+  const orbitDragMark = useRef(false);
   // The built-in "reset view" button's own animation requests, added to the host's key.
   const [ownTurns, setOwnTurns] = useState(0);
   // The perspective camera shows in 3D and during the 3D -> iso / 2D animation
@@ -585,7 +593,11 @@ export function IsoCanvas({
     forcePan,
     mode,
     orbit,
-    onOrbitChange: setOrbit,
+    onOrbitChange: (o) => {
+      // Tells OrbitRig this orbit change is a drag (re-based if it lands mid-turn).
+      orbitDragMark.current = true;
+      setOrbit(o);
+    },
   });
 
   return (
@@ -637,6 +649,7 @@ export function IsoCanvas({
           zoom={zoom}
           target={target}
           animateKey={orbitAnimationKey + ownTurns}
+          dragMark={orbitDragMark}
           onTakeover={setOrbit}
           onExitDone={onExitDone}
         />

@@ -298,6 +298,14 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
         await settle(page);
       }
 
+      // Fit during a turn is absolute: it lands on the home direction, it is not re-based like a
+      // drag (review of holodeck#364: Fit stayed up to 90 degrees off).
+      await page.keyboard.press('KeyE');
+      await animationFrames(page, 1);
+      await page.getByRole('button', { name: 'fit', exact: true }).click();
+      await settle(page);
+      expectSameYaw(await orbitYaw(page), yaw0);
+
       // An orbit drag is not animated: it settles as soon as the drag ends (glued to the pointer).
       const box = box0;
       await drag(page, [box.x + box.width / 2, box.y + box.height / 2], [80, 0]);
