@@ -26,6 +26,7 @@ import { StudioProvider } from '../studio-context';
 import { playgroundStarter } from './playground-state';
 import { createProcessLineDocument } from '../samples/process-line';
 import { createPlaygroundDocument, PLAYGROUND_DOCUMENT_ID } from './starter';
+import { setPlaygroundViewMode, VIEW_MODE_KEY } from './view-mode-pref';
 
 const editor = vi.hoisted(() => ({
   mounts: 0,
@@ -206,6 +207,27 @@ describe('/playground', () => {
     expect(editor.props?.mode).toBe('edit');
     expect(screen.getByTestId('inspector-selected-id')).toHaveTextContent('mixer');
     await waitFor(async () => expect((await stored())?.body.objects.some((o) => o.id === 'tank-1')).toBe(true));
+  });
+
+  it('the Iso | 2D | 3D toggle drives the canvas in both tabs, is remembered per browser and never touches the document', async () => {
+    window.localStorage.removeItem(VIEW_MODE_KEY);
+    setPlaygroundViewMode('iso');
+    await openPlayground();
+    const before = JSON.stringify(await stored());
+    expect(editor.props?.viewMode).toBe('iso');
+    expect(screen.getByTestId('playground-view-iso').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('playground-view-3d'));
+    await waitFor(() => expect(editor.props?.viewMode).toBe('3d'));
+    expect(screen.getByTestId('playground-view-3d').getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem(VIEW_MODE_KEY)).toBe('3d');
+    // A switch from the canvas (shortcut 1 / 2 / 3) reports back through onViewModeChange.
+    act(() => editor.props?.onViewModeChange?.('2d'));
+    expect(screen.getByTestId('playground-view-2d').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /Viewer/ }));
+    expect(screen.getByTestId('playground-view-mode').getAttribute('data-view-mode')).toBe('2d');
+    expect(editor.props?.viewMode).toBe('2d');
+    expect(JSON.stringify(await stored())).toBe(before);
+    setPlaygroundViewMode('iso');
   });
 
   it('arrow keys move between tabs', async () => {

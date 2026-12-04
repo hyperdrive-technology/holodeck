@@ -14,11 +14,17 @@
  * object drag, placing a part, drawing a pipe) calls `claimPointer(native)`;
  * the wrapper then leaves that press alone. Right and middle presses always
  * pan, as does any press while `forcePan` (Space held) is on.
+ *
+ * In the 3D view (view-mode.ts) an unclaimed left drag orbits instead, Shift +
+ * left drag pans, the wheel / pinch dollies towards the cursor and two-finger
+ * scroll pans the target on its horizontal plane. The full mapping is
+ * `pressGesture` in view-mode.ts.
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { Vector3Tuple } from 'three';
 import type { IsoPose } from './pose';
 import { classifyWheel, panTarget, PAN_DRAG_THRESHOLD_PX, wheelZoomFactor, zoomAtScreenPoint } from './pan';
+import { dollyAtScreenPoint, orbitBy, panOrbitTarget, pressGesture, type OrbitPose, type PressGesture, type ViewMode } from './view-mode';
 
 const claimed = new WeakSet<Event>();
 
@@ -40,42 +46,69 @@ export interface ViewPanOptions {
   onZoomChange?: (zoom: number) => void;
   /** Pan with any button regardless of claims (Space held). */
   forcePan?: boolean;
+  /** Effective view mode (`effectiveViewMode`). Default `iso` (the pose decides iso vs 2D). */
+  mode?: ViewMode;
+  /** 3D camera direction; used when `mode` is `3d`. */
+  orbit?: OrbitPose;
+  /** Orbit drags (3D, left button) report here. Without it a 3D left drag pans. */
+  onOrbitChange?: (orbit: OrbitPose) => void;
 }
+
+const NO_ORBIT: OrbitPose = { yaw: Math.PI / 4, elevation: Math.PI / 4 };
 
 export function useViewPan(
   container: RefObject<HTMLDivElement | null>,
-  { zoom, target, pose, onTargetChange, onZoomChange, forcePan = false }: ViewPanOptions,
+  { zoom, target, pose, onTargetChange, onZoomChange, forcePan = false, mode = 'iso', orbit = NO_ORBIT, onOrbitChange }: ViewPanOptions,
 ) {
   // Latest view in a ref: the window listeners and the non-passive wheel
   // listener are installed once and must not read stale React state.
-  const view = useRef({ zoom, target, pose, onTargetChange, onZoomChange, forcePan });
-  view.current = { zoom, target, pose, onTargetChange, onZoomChange, forcePan };
+  const latest = { zoom, target, pose, onTargetChange, onZoomChange, forcePan, mode, orbit, onOrbitChange };
+  const view = useRef(latest);
+  view.current = latest;
   const [panning, setPanning] = useState(false);
-  // Pending pixel delta, flushed once per animation frame. Each flush
+  const [orbiting, setOrbiting] = useState(false);
+  // Pending pixel deltas, flushed once per animation frame. Each flush
   // re-renders the whole editor tree, so coalescing pointermove bursts
   // (often > 60 Hz) matters. `@tanstack/pacer` is not a dependency of this
   // package (same note as useGhostRoute in EditorLayer), hence rAF.
-  const pending = useRef({ dx: 0, dy: 0, frame: 0 });
-  const session = useRef<{ id: number; x: number; y: number; active: boolean } | null>(null);
+  const pending = useRef({ dx: 0, dy: 0, odx: 0, ody: 0, frame: 0 });
+  const session = useRef<{ id: number; x: number; y: number; active: boolean; gesture: Exclude<PressGesture, null> } | null>(null);
 
   const flush = useCallback(() => {
     const p = pending.current;
     p.frame = 0;
     const v = view.current;
-    if (!v.onTargetChange || (p.dx === 0 && p.dy === 0)) return;
-    const next = panTarget(v.target, v.pose, v.zoom, p.dx, p.dy);
+    if (v.onOrbitChange && (p.odx !== 0 || p.ody !== 0)) {
+      const next = orbitBy(v.orbit, p.odx, p.ody);
+      view.current = { ...view.current, orbit: next };
+      v.onOrbitChange(next);
+    }
+    p.odx = 0;
+    p.ody = 0;
+    if (!v.onTargetChange || (p.dx === 0 && p.dy === 0)) {
+      p.dx = 0;
+      p.dy = 0;
+      return;
+    }
+    const next =
+      v.mode === '3d' ? panOrbitTarget(v.target, view.current.orbit, v.zoom, p.dx, p.dy) : panTarget(v.target, v.pose, v.zoom, p.dx, p.dy);
     p.dx = 0;
     p.dy = 0;
     // Advance the ref now so a second flush before React re-renders composes.
-    view.current = { ...v, target: next };
+    view.current = { ...view.current, target: next };
     v.onTargetChange(next);
   }, []);
 
   const queue = useCallback(
-    (dx: number, dy: number) => {
+    (dx: number, dy: number, gesture: Exclude<PressGesture, null> = 'pan') => {
       const p = pending.current;
-      p.dx += dx;
-      p.dy += dy;
+      if (gesture === 'orbit') {
+        p.odx += dx;
+        p.ody += dy;
+      } else {
+        p.dx += dx;
+        p.dy += dy;
+      }
       if (!p.frame) p.frame = requestAnimationFrame(flush);
     },
     [flush],
@@ -91,13 +124,21 @@ export function useViewPan(
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const v = view.current;
-      if (!v.onTargetChange || session.current) return;
+      if (session.current) return;
       // Buttons/toolbar overlaid on the canvas are not pan surfaces.
       if ((event.target as HTMLElement).closest?.('button, input, select, textarea')) return;
       const native = event.nativeEvent;
-      const alwaysPans = event.button === 1 || event.button === 2 || v.forcePan;
-      if (!alwaysPans && (event.button !== 0 || isPointerClaimed(native))) return;
-      session.current = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+      const gesture = pressGesture({
+        mode: v.mode,
+        button: event.button,
+        shiftKey: event.shiftKey,
+        forcePan: v.forcePan,
+        claimed: isPointerClaimed(native),
+        canPan: Boolean(v.onTargetChange),
+        canOrbit: Boolean(v.onOrbitChange),
+      });
+      if (!gesture) return;
+      session.current = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false, gesture };
       if (event.button === 1) event.preventDefault(); // no autoscroll widget
 
       const move = (e: PointerEvent) => {
@@ -108,11 +149,12 @@ export function useViewPan(
         if (!s.active) {
           if (Math.hypot(dx, dy) < PAN_DRAG_THRESHOLD_PX) return;
           s.active = true;
-          setPanning(true);
+          if (s.gesture === 'orbit') setOrbiting(true);
+          else setPanning(true);
         }
         s.x = e.clientX;
         s.y = e.clientY;
-        queue(dx, dy);
+        queue(dx, dy, s.gesture);
       };
       const end = (e: PointerEvent) => {
         const s = session.current;
@@ -126,6 +168,7 @@ export function useViewPan(
           flush();
         }
         setPanning(false);
+        setOrbiting(false);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', end);
@@ -164,6 +207,24 @@ export function useViewPan(
       if (!v.onZoomChange) return;
       e.preventDefault();
       const next = v.zoom * wheelZoomFactor(intent, e.deltaY);
+      if (v.mode === '3d') {
+        // Dolly: the camera moves, the scale at the target follows (view-mode.ts).
+        const rect = el.getBoundingClientRect();
+        const z = dollyAtScreenPoint(
+          v.target,
+          v.orbit,
+          v.zoom,
+          next,
+          v.onTargetChange ? e.clientX - (rect.left + rect.width / 2) : 0,
+          v.onTargetChange ? e.clientY - (rect.top + rect.height / 2) : 0,
+          rect.height,
+        );
+        if (z.zoom === v.zoom) return;
+        view.current = { ...v, zoom: z.zoom, target: z.target };
+        v.onZoomChange(z.zoom);
+        if (v.onTargetChange) v.onTargetChange(z.target);
+        return;
+      }
       if (v.onTargetChange) {
         const rect = el.getBoundingClientRect();
         const z = zoomAtScreenPoint(
@@ -190,5 +251,5 @@ export function useViewPan(
     return () => el.removeEventListener('wheel', onWheel);
   }, [container, queue]);
 
-  return { onPointerDown, panning };
+  return { onPointerDown, panning, orbiting };
 }
