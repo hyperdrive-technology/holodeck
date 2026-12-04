@@ -11,8 +11,9 @@
  * tabs keeps unsaved edits, the selection and the undo history.
  */
 
-import { ISO_ENGINE_ID, ProcessEditor, type IsoMetrics } from '@holodeck/editor-2.5d-react';
+import { ISO_ENGINE_ID, ProcessEditor, VIEW_MODE_LABELS, VIEW_MODES, type IsoMetrics, type ViewMode } from '@holodeck/editor-2.5d-react';
 import { useIsoSimulation } from '@holodeck/library-discrete';
+import { useStore } from '@tanstack/react-store';
 import { useHotkeys } from '@tanstack/react-hotkeys';
 import { useQuery } from '@tanstack/react-query';
 import { EyeIcon, PencilRulerIcon, Redo2Icon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
@@ -45,6 +46,7 @@ import { ensurePlaygroundDocument, PLAYGROUND_TABS, playgroundPackagingSample, p
 import { PLAYGROUND_DOCUMENT_ID } from './starter';
 import { connectionProblems, ViewerPanel } from './ViewerPanel';
 import { useMcpBridge } from './use-mcp-bridge';
+import { setPlaygroundViewMode, viewModeStore } from './view-mode-pref';
 
 export const playgroundKeys = { document: ['playground', 'document'] as const };
 
@@ -203,6 +205,33 @@ const TAB_META: Record<PlaygroundTab, { label: string; icon: typeof EyeIcon; hin
   viewer: { label: 'Viewer', icon: EyeIcon, hint: 'Run the scene: objects follow the incoming data' },
 };
 
+const VIEW_MODE_HINT: Record<ViewMode, string> = {
+  iso: 'Isometric view (1)',
+  '2d': 'Top-down 2D view (2)',
+  '3d': '3D free camera: drag to orbit, right-drag or Shift+drag to pan, wheel to dolly (3)',
+};
+
+/** Segmented Iso | 2D | 3D toggle in the playground header (Edit and Viewer). */
+function ViewModeToggle({ value, onChange }: { value: ViewMode; onChange: (mode: ViewMode) => void }) {
+  return (
+    <div role="group" aria-label="View" className="flex items-center rounded-md border p-0.5" data-testid="playground-view-mode" data-view-mode={value}>
+      {VIEW_MODES.map((m) => (
+        <button
+          key={m}
+          type="button"
+          aria-pressed={value === m}
+          title={VIEW_MODE_HINT[m]}
+          data-testid={`playground-view-${m}`}
+          onClick={() => onChange(m)}
+          className="inline-flex h-6 items-center rounded-sm px-2 text-xs font-medium text-muted-foreground hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+        >
+          {VIEW_MODE_LABELS[m]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const SAVE_TEXT: Record<SaveStatus['kind'], string> = { saved: 'Saved', saving: 'Saving…', error: 'Not saved', conflict: 'Not saved (changed in another tab)' };
 
 function PlaygroundWorkspace({
@@ -226,6 +255,8 @@ function PlaygroundWorkspace({
   const { doc, writerState, live, conflict, editorRef } = session;
   const [resetOpen, setResetOpen] = useState(false);
   const viewing = tab === 'viewer';
+  // Iso | 2D | 3D: a per-browser preference (view-mode-pref.ts), never written into the document.
+  const viewMode = useStore(viewModeStore);
 
   // Pause freezes what the Viewer shows (the providers keep running), so
   // resuming jumps straight to the current values.
@@ -355,6 +386,8 @@ function PlaygroundWorkspace({
             </Button>
           </>
         ) : null}
+        <Separator orientation="vertical" className="mx-1 h-5!" />
+        <ViewModeToggle value={viewMode} onChange={setPlaygroundViewMode} />
         <div className="flex-1" />
         {bridge === 'connected' ? (
           <span className="px-2 text-xs text-muted-foreground" data-testid="playground-agent" title="An MCP agent can read and edit this scene (pnpm playground)">
@@ -402,6 +435,8 @@ function PlaygroundWorkspace({
               chrome="canvas"
               metrics={metrics}
               sceneChildren={sim.layer}
+              viewMode={viewMode}
+              onViewModeChange={setPlaygroundViewMode}
               // No canvas shortcuts (Mod+Z, Delete...) behind a modal: they would change the working copy under it.
               keyboard={!rebuilding && !conflict && !resetOpen}
             />

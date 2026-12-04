@@ -6,6 +6,7 @@ import { emptyScene } from './editor-state';
 import type { EditorCamera } from './camera';
 import { ProcessEditor, type ProcessEditorHandle, type ProcessEditorProps } from './ProcessEditor';
 import { imageAspect, setImageAspect } from '../objects/image-aspect';
+import { isViewMode, type ViewMode } from '../iso/view-mode';
 
 const root = document.getElementById('root');
 if (!root) {
@@ -108,6 +109,10 @@ type HostWindow = {
   __placing?: string | null;
   /** The editor's imperative handle (dispatch / getState / getCamera). */
   __editor?: ProcessEditorHandle | null;
+  /** Every onViewModeChange report, oldest first. */
+  __viewModes: ViewMode[];
+  /** Host-side view request (the `viewMode` prop), set from Playwright. */
+  __setViewMode?: (mode: ViewMode | undefined) => void;
   /** The shared image-aspect store, so a test can record an aspect "loaded elsewhere". */
   __setImageAspect?: typeof setImageAspect;
   __imageAspect?: typeof imageAspect;
@@ -116,11 +121,18 @@ type HostWindow = {
 function Host() {
   const [scene, setScene] = useState(initialScene);
   const [placing, setPlacing] = useState<string | null | undefined>(undefined);
+  // `?view=iso|2d|3d`: the requested view mode (holodeck view-3d lane).
+  const [viewMode, setViewMode] = useState<ViewMode | undefined>(() => {
+    const v = params.get('view');
+    return isViewMode(v) ? v : undefined;
+  });
   const w = window as unknown as HostWindow;
   // Test hooks: the committed scene and host callbacks, readable from Playwright.
   w.__scene = scene;
   w.__cameras ??= [];
   w.__placed ??= [];
+  w.__viewModes ??= [];
+  w.__setViewMode = setViewMode;
   w.__setPlacing = setPlacing;
   w.__placing = placing;
   w.__setImageAspect = setImageAspect;
@@ -131,7 +143,9 @@ function Host() {
   const chrome = (params.get('chrome') ?? undefined) as ProcessEditorProps['chrome'];
   // `?camera=<json>`: open on a stored camera instead of fitting.
   const cameraParam = params.get('camera');
-  const [camera] = useState<EditorCamera | undefined>(() => (cameraParam ? (JSON.parse(cameraParam) as EditorCamera) : undefined));
+  const [camera, setCamera] = useState<EditorCamera | undefined>(() => (cameraParam ? (JSON.parse(cameraParam) as EditorCamera) : undefined));
+  // `?echoCamera=1`: hand every reported camera back as the `camera` prop, as Studio does.
+  const echoCamera = params.get('echoCamera') === '1';
   return (
     <ProcessEditor
       scene={scene}
@@ -139,10 +153,18 @@ function Host() {
       mode={mode}
       chrome={chrome}
       camera={camera}
-      onCameraChange={(c) => w.__cameras.push(c)}
+      onCameraChange={(c) => {
+        w.__cameras.push(c);
+        if (echoCamera) setCamera(c);
+      }}
       placing={placing}
       onPlacingChange={setPlacing}
       onPlaced={(p) => w.__placed.push(p.id)}
+      viewMode={viewMode}
+      onViewModeChange={(m) => {
+        w.__viewModes.push(m);
+        setViewMode(m);
+      }}
       editorRef={(handle) => {
         w.__editor = handle;
       }}
