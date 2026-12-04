@@ -273,6 +273,14 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
       const box = (await page.locator('canvas').boundingBox())!;
       await drag(page, [box.x + box.width / 2, box.y + box.height / 2], [80, 0]);
 
+      // Reduced motion switched on mid-turn: the next (instant) turn releases the cut-short turn's
+      // render hold, so the signal settles (review of holodeck#364; it stayed pending before).
+      await page.keyboard.press('KeyE');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.keyboard.press('KeyQ');
+      await settle(page, 5_000);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+
       // Reduced motion: the same turn lands without the hold, on the same picture.
       await page.getByRole('button', { name: 'reset view' }).click();
       await settle(page);

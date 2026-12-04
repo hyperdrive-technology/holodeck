@@ -286,7 +286,13 @@ function OrbitRig({
     }
     if (prefersReducedMotion()) {
       anim.current = null;
-      if (entering) place(orbitFrame(orbit));
+      if (entering) {
+        place(orbitFrame(orbit));
+        // A hold from an animation this jump cut short (an exit, a turn) has nothing left to wait for.
+        releaseHold.current?.();
+        releaseHold.current = null;
+      }
+      // Leaving: the hold (if any) ends once the orthographic camera is the default again (effect below).
       if (leaving) exitDone.current();
       return;
     }
@@ -305,7 +311,11 @@ function OrbitRig({
     // Only in steady 3D: an enter animation already heads for the live orbit, an exit leaves it.
     if (mode !== '3d' || !perspective || (anim.current && anim.current.kind !== 'turn')) return;
     if (prefersReducedMotion()) {
-      anim.current = null; // useFrame places the new orbit directly
+      // useFrame places the new orbit directly. A turn this cuts short (reduced motion switched on
+      // mid-turn) loses its landing, so release its hold here or the rendered signal stays pending.
+      anim.current = null;
+      releaseHold.current?.();
+      releaseHold.current = null;
       return;
     }
     anim.current = { kind: 'turn', from: current.current, start: performance.now() };
