@@ -8,8 +8,10 @@ import {
   Vector3,
   type Camera,
   type Group,
+  type Mesh,
   type Vector3Tuple,
 } from 'three';
+import { floorTextFacing, readableFlip } from './label-flip';
 
 /**
  * Snapshot used to pin CSS Html to pixel centers. Live/tuner labels sit
@@ -146,6 +148,10 @@ export interface FloorTextStyle {
  * The plane lies in its local XY plane; callers rotate it onto the floor
  * (-90 degrees about X) or stand it up. `anchorX` picks which edge of the
  * text sits on the local origin.
+ *
+ * Lying on the floor, the block turns 180 degrees about its own centre when
+ * the camera is on the far side, so it reads left-to-right from every side
+ * (label-flip.ts, holodeck#358). Standing text is left alone.
  */
 export function FloorText({
   children,
@@ -220,10 +226,25 @@ export function FloorText({
     return { texture, width: w / FLOOR_TEXT_PX_PER_UNIT, height: h / FLOOR_TEXT_PX_PER_UNIT };
   }, [children, fill, fontSize, anchorX, lineHeight, weight, italic, outlineColor, outlineWidth, bgFill, bgStroke]);
   useEffect(() => () => baked?.texture.dispose(), [baked]);
+  const mesh = useRef<Mesh>(null);
+  const flipped = useRef(false);
+  // Runs after the camera rigs' useFrame (they mount first, so they subscribe
+  // first): the flip is decided from this frame's camera, never one frame late.
+  useFrame(({ camera }) => {
+    const m = mesh.current;
+    const frame = m?.parent;
+    if (!m || !frame) return;
+    // The parent's frame is the text's unflipped frame (the mesh adds only the anchor offset and the flip).
+    frame.updateWorldMatrix(true, false);
+    const next = readableFlip(flipped.current, floorTextFacing(frame.matrixWorld, camera.quaternion));
+    if (next === flipped.current) return;
+    flipped.current = next;
+    m.rotation.z = next ? Math.PI : 0;
+  });
   if (!baked) return null;
   const offsetX = anchorX === 'right' ? -baked.width / 2 : anchorX === 'left' ? baked.width / 2 : 0;
   return (
-    <mesh position={[offsetX, 0, 0]} renderOrder={renderOrder}>
+    <mesh ref={mesh} position={[offsetX, 0, 0]} rotation={[0, 0, flipped.current ? Math.PI : 0]} renderOrder={renderOrder}>
       <planeGeometry args={[baked.width, baked.height]} />
       <meshBasicMaterial map={baked.texture} transparent opacity={opacity} depthWrite={false} toneMapped={false} />
     </mesh>
