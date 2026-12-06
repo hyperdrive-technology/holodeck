@@ -112,7 +112,7 @@ export function partConnectionProblems(item: Record<string, unknown>): string[] 
   if (item.nozzles !== undefined) out.push(...nozzleMapProblems(item.nozzles));
   if (item.nozzlesOf !== undefined && typeof item.nozzlesOf !== 'function') out.push('nozzlesOf must be a function');
   if (out.length === 0 && item.nozzles !== undefined) {
-    out.push(...portNozzleConflicts(item as Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin'>));
+    out.push(...portNozzleConflicts(item as Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin' | 'scale'>));
   }
   return out;
 }

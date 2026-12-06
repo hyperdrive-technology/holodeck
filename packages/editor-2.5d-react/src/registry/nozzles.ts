@@ -24,6 +24,7 @@
 
 import { pipeWorldY } from '../../assets/process/pipe-math';
 import { gridToWorld } from '../iso/grid';
+import { resolveParams } from './params';
 import { partOriginY } from './part-pose';
 import { partScale } from './part-scale';
 import type { IsoPartDefinition, IsoPartPort } from './types';
@@ -119,7 +120,8 @@ export function nozzleProblems(nozzle: unknown, where = 'nozzle'): string[] {
   const out: string[] = [];
   for (const key of Object.keys(nozzle)) if (!NOZZLE_FIELDS.has(key)) out.push(`${where}.${key.slice(0, 40)} is not a nozzle field`);
   const at = nozzle.at;
-  if (!Array.isArray(at) || at.length !== 3 || !at.every((v) => isFiniteNum(v) && Math.abs(v) <= MAX_NOZZLE_OFFSET)) {
+  // Index explicitly: `every` skips holes, so `new Array(3)` would pass and resolve to NaN.
+  if (!Array.isArray(at) || at.length !== 3 || ![0, 1, 2].every((i) => isFiniteNum(at[i]) && Math.abs(at[i]) <= MAX_NOZZLE_OFFSET)) {
     out.push(`${where}.at must be [x, y, z], finite, within +-${MAX_NOZZLE_OFFSET}`);
   }
   if (!NOZZLE_FACINGS.includes(nozzle.facing as NozzleFacing)) out.push(`${where}.facing must be one of ${NOZZLE_FACINGS.join(', ')}`);
@@ -159,14 +161,21 @@ export function pipeAxisY(size: PipeSize = DEFAULT_PIPE_SIZE): number {
  * The port node is the grid node behind the face: the face lies on the pipe
  * leaving that node in the port's heading, less than one cell out. This is
  * the rule `library-process` checked by hand for every authored port.
+ *
+ * `scale` is the part's `partScale(def)`: the face is compared where the
+ * renderer draws it (`at * scale`), not where it is authored.
  */
 export function gridPortOfNozzle(
   nozzle: IsoNozzle,
   origin: IsoPartDefinition['origin'] = 'floor',
+  scale = 1,
 ): IsoPartPort | null {
   const dir = FACING_HEADING[nozzle.facing];
   if (!dir) return null;
-  const [x, y, z] = nozzle.at;
+  // Ports and pipe heights are world offsets from the part origin; `at` is in the model frame,
+  // which the renderer scales uniformly about that origin (`partScale`).
+  const s = validScale(scale);
+  const [x, y, z] = nozzle.at.map((v) => v * s) as [number, number, number];
   const axisY = origin === 'pipe-axis' ? 0 : pipeAxisY(nozzle.size);
   if (Math.abs(y - axisY) > 1e-6) return null;
   const near = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
@@ -189,34 +198,47 @@ export function gridPortOfNozzle(
 /**
  * Legacy grid port as a nozzle: a face at the port node, at the height a
  * default-size pipe runs at, facing its heading. What every part without
- * `nozzles` exposes through `partNozzles`.
+ * `nozzles` exposes through `partNozzles`. `scale` is the part's
+ * `partScale(def)`, so the face resolves to the port node at any scale.
  */
-export function nozzleOfGridPort(port: IsoPartPort, origin: IsoPartDefinition['origin'] = 'floor'): IsoNozzle {
+export function nozzleOfGridPort(
+  port: IsoPartPort,
+  origin: IsoPartDefinition['origin'] = 'floor',
+  scale = 1,
+): IsoNozzle {
+  // Ports are in grid (world) units; divide by the model scale so `nozzleWorld` lands back on them.
+  const s = validScale(scale);
   const y = origin === 'pipe-axis' ? 0 : pipeAxisY(DEFAULT_PIPE_SIZE);
-  return { at: [port.x, y, port.y], facing: HEADING_FACING[port.dir], size: DEFAULT_PIPE_SIZE };
+  return { at: [port.x / s, y / s, port.y / s], facing: HEADING_FACING[port.dir], size: DEFAULT_PIPE_SIZE };
 }
 
 /**
  * The nozzles of one placement: `nozzlesOf(placement)` for parametric parts
  * (a tank whose nozzles move with its radius), else the static `nozzles`,
- * else the legacy grid `ports` as nozzles. Never throws: a `nozzlesOf` that
- * throws or returns an invalid map yields the static / legacy set.
+ * then every legacy grid port with no nozzle of the same id, as a nozzle. So
+ * declaring nozzles for some ports (or `nozzles: {}`) never hides the rest
+ * from snapping and routing. Never throws: a `nozzlesOf` that throws or
+ * returns an invalid map yields the static set.
  */
 export function partNozzles(
-  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin'>,
+  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin' | 'scale'>,
   placement?: IsoPlacement,
 ): IsoNozzles {
+  let declared: IsoNozzles | undefined;
   if (def.nozzlesOf && placement) {
     try {
       const computed = def.nozzlesOf(placement);
-      if (nozzleMapProblems(computed).length === 0) return computed;
+      if (nozzleMapProblems(computed).length === 0) declared = computed;
     } catch {
       // Fall through: a broken nozzlesOf must not take the editor down.
     }
   }
-  if (def.nozzles) return def.nozzles;
-  const out: Record<string, IsoNozzle> = {};
-  for (const [id, port] of Object.entries(def.ports ?? {})) out[id] = nozzleOfGridPort(port, def.origin);
+  declared ??= def.nozzles;
+  const ports = Object.entries(def.ports ?? {}).filter(([id]) => !hasOwn(declared, id));
+  if (ports.length === 0) return declared ?? {};
+  const out: Record<string, IsoNozzle> = { ...declared };
+  const s = partScale(def);
+  for (const [id, port] of ports) out[id] = nozzleOfGridPort(port, def.origin, s);
   return out;
 }
 
@@ -229,13 +251,20 @@ export function partNozzles(
  * so an inline nozzle's port is the body centre with the nozzle's heading.
  */
 export function portNozzleConflicts(
-  def: Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin'>,
+  def: Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin' | 'scale'>,
 ): string[] {
   const out: string[] = [];
+  const s = partScale(def);
   for (const [id, port] of Object.entries(def.ports ?? {})) {
-    const nozzle = def.nozzles?.[id];
+    // Own keys only: a port named `constructor` must not meet Object.prototype.constructor.
+    const nozzle = hasOwn(def.nozzles, id) ? def.nozzles[id] : undefined;
     if (!nozzle) continue;
-    const derived = gridPortOfNozzle(nozzle, def.origin);
+    // Callable on unchecked data (`partConnectionProblems`): report a malformed port, never throw.
+    if (!isObj(port)) {
+      out.push(`ports.${id.slice(0, 48)} must be an object`);
+      continue;
+    }
+    const derived = gridPortOfNozzle(nozzle, def.origin, s);
     if (!derived) {
       out.push(`ports.${id}: nozzle ${id} cannot be reached by a floor pipe (facing ${nozzle.facing}, at ${nozzle.at.join(', ')})`);
       continue;
@@ -296,14 +325,32 @@ export function nozzleWorld(
   };
 }
 
-/** Every nozzle of a placement in world space (`partNozzles` + `nozzleWorld`). */
+/**
+ * Every nozzle of a placement in world space (`partNozzles` + `nozzleWorld`).
+ * `params` defaults to `resolveParams(def, placement)` (spec defaults under
+ * the placement's own values), the same values the renderer gets, so a
+ * mounted instrument whose height param is left at its default resolves at
+ * that height. Pass `resolveParams(def, placement, metrics)` when live metrics
+ * can move the part, and the scene's tuned pipe radius (`mergeFittingParams(
+ * tuning.fittings).pipeRadius`) when it is not the default, as `GlbPart` does.
+ */
 export function placementNozzlesWorld(
-  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin' | 'heightParam' | 'scale'>,
+  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin' | 'heightParam' | 'scale'> &
+    Partial<Pick<IsoPartDefinition, 'params'>>,
   placement: IsoPlacement,
-  params: Readonly<Record<string, unknown>> = placement.params ?? {},
+  params: Readonly<Record<string, unknown>> = resolveParams({ params: def.params ?? {} }, placement),
   pipeRadius?: number,
 ): NozzleWorld[] {
   return Object.entries(partNozzles(def, placement)).map(([id, n]) => nozzleWorld(def, placement, id, n, params, pipeRadius));
+}
+
+/** `scale` if finite and positive, else 1 (same rule as `partScale`). */
+function validScale(scale: number): number {
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+function hasOwn<T extends object>(obj: T | undefined, key: string): obj is T {
+  return obj !== undefined && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
 /** Round away float noise from the yaw (cos(pi/2) = 6e-17) so faces compare exactly on the grid. */
