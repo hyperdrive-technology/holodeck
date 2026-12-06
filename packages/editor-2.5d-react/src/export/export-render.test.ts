@@ -190,6 +190,26 @@ describe.skipIf(!CHROMIUM)('ProcessEditor.exportImage (tiled PNG)', () => {
     }
   }, 120_000);
 
+  it('an export view aborted before it ever showed leaves the user\'s gestures working (GPT review of holodeck#383)', async () => {
+    const { page } = await open('mode=run');
+    try {
+      const zoom = async () => Number(await page.getByTestId('process-editor').getAttribute('data-zoom'));
+      const outcome = await page.evaluate(() =>
+        (window as unknown as { __export: { abortSoon(o: unknown): Promise<string> } }).__export.abortSoon({ view: { mode: '3d', yaw: 4 } }),
+      );
+      expect(outcome).toBe('aborted by test');
+      await settle(page);
+      const before = await zoom();
+      const box = (await page.locator('canvas').boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -120);
+      await settle(page);
+      expect(await zoom()).toBeGreaterThan(before);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
   it('rejects an invalid export view with every problem, and the next export still works', async () => {
     const { page } = await open('mode=run');
     try {

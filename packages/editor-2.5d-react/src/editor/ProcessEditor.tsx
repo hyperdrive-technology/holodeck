@@ -522,9 +522,13 @@ export function ProcessEditor({
   // effect below, which runs after IsoCanvas's own effects in the commit that restores the view
   // (child effects run first), so the restore transition is still dropped.
   const showingCaptureView = useRef(false);
+  // Bumped with every clear: an export aborted at once can set and clear the view in one React
+  // batch, so `captureView` never changes and an effect keyed on it alone would never run, leaving
+  // every later gesture dropped (GPT review of holodeck#383). The bump always commits.
+  const [captureViewCleared, setCaptureViewCleared] = useState(0);
   useEffect(() => {
     if (!captureView) showingCaptureView.current = false;
-  }, [captureView]);
+  }, [captureView, captureViewCleared]);
   /** `fn` unless an export view is on screen (see `showingCaptureView`). */
   const unlessCaptureView = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
     if (!showingCaptureView.current) fn(...args);
@@ -588,7 +592,10 @@ export function ProcessEditor({
       try {
         return await attempts(signal, captureOptions);
       } finally {
-        if (request) setCaptureView(null);
+        if (request) {
+          setCaptureView(null);
+          setCaptureViewCleared((n) => n + 1);
+        }
       }
     };
     /** The view an export with `request` shows: its mode (default: the current one), direction and distance, fitted. */
