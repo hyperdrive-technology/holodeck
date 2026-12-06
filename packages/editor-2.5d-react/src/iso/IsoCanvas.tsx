@@ -57,6 +57,8 @@ import {
   orbitFrame,
   orbitFromPose,
   ORBIT_FOV_DEG,
+  clampOrbit,
+  resetOrbit,
   perspectiveClip,
   prefersReducedMotion,
   viewTransition,
@@ -198,12 +200,16 @@ function IsoRig({
 }
 
 /**
- * Drives the perspective camera: the steady 3D view, and the two mode-switch
- * animations (view-mode.ts `lerpFrame`):
+ * Drives the perspective camera: the steady 3D view, and three animations
+ * (view-mode.ts `lerpFrame`):
  * - enter (-> 3d): from the orthographic camera's direction at a near-flat
  *   fov to the orbit at `ORBIT_FOV_DEG`, keeping the scale at the target;
  * - exit (3d -> iso / 2d): back to the pose's direction at the flat fov,
- *   then `onExitDone` lets IsoCanvas swap to the orthographic camera.
+ *   then `onExitDone` lets IsoCanvas swap to the orthographic camera;
+ * - turn (holodeck#355): an orbit change the host asked to animate by bumping
+ *   `animateKey` together with it (Q / E, reset view). It is an explicit
+ *   request, not a guess from the size of the change, so an orbit drag (many
+ *   small changes, no key bump) stays glued to the pointer.
  * The rendered-signal hold of an exit lasts until that swap has happened.
  * No damping / inertia: when no animation runs, a frame changes nothing, so
  * the rendered signal settles.
@@ -217,6 +223,9 @@ function OrbitRig({
   orbit,
   zoom,
   target,
+  animateKey,
+  dragMark,
+  onTakeover,
   onExitDone,
 }: {
   camera: PerspectiveCamera;
@@ -227,13 +236,19 @@ function OrbitRig({
   orbit: OrbitPose;
   zoom: number;
   target: Vector3Tuple;
+  /** Bumped by the host together with an orbit change that should animate (see the turn animation above). */
+  animateKey: number;
+  /** Set by the orbit-drag callback before its orbit change commits; cleared after every commit. */
+  dragMark: { current: boolean };
+  /** An orbit drag took over mid-turn: the orbit it should continue from (see the takeover effect). */
+  onTakeover: (orbit: OrbitPose) => void;
   onExitDone: () => void;
 }) {
   const height = useThree((state) => state.size.height);
   const tracker = useContext(RenderTrackerContext);
   const releaseHold = useRef<(() => void) | null>(null);
   useEffect(() => () => releaseHold.current?.(), []);
-  const anim = useRef<{ kind: 'enter' | 'exit'; from: PerspectiveFrame; start: number } | null>(null);
+  const anim = useRef<{ kind: 'enter' | 'exit' | 'turn'; from: PerspectiveFrame; start: number } | null>(null);
   const current = useRef<PerspectiveFrame>(orbitFrame(orbit));
   const prevMode = useRef<ViewMode | null>(null);
   const exitDone = useRef(onExitDone);
@@ -279,7 +294,13 @@ function OrbitRig({
     }
     if (prefersReducedMotion()) {
       anim.current = null;
-      if (entering) place(orbitFrame(orbit));
+      if (entering) {
+        place(orbitFrame(orbit));
+        // A hold from an animation this jump cut short (an exit, a turn) has nothing left to wait for.
+        releaseHold.current?.();
+        releaseHold.current = null;
+      }
+      // Leaving: the hold (if any) ends once the orthographic camera is the default again (effect below).
       if (leaving) exitDone.current();
       return;
     }
@@ -288,6 +309,66 @@ function OrbitRig({
     releaseHold.current ??= tracker?.hold() ?? null;
     // Only a mode change starts an animation; orbit / pose are read live in useFrame.
   }, [mode]);
+
+  // An animated orbit change (Q / E, reset view): from wherever the camera is
+  // now (mid-turn included, so a second Q continues smoothly) to the live orbit.
+  const lastAnimateKey = useRef(animateKey);
+  useLayoutEffect(() => {
+    if (lastAnimateKey.current === animateKey) return;
+    lastAnimateKey.current = animateKey;
+    // Only in steady 3D: an enter animation already heads for the live orbit, an exit leaves it.
+    if (mode !== '3d' || !perspective || (anim.current && anim.current.kind !== 'turn')) return;
+    if (prefersReducedMotion()) {
+      // useFrame places the new orbit directly. A turn this cuts short (reduced motion switched on
+      // mid-turn) loses its landing, so release its hold here or the rendered signal stays pending.
+      anim.current = null;
+      releaseHold.current?.();
+      releaseHold.current = null;
+      return;
+    }
+    anim.current = { kind: 'turn', from: current.current, start: performance.now() };
+    releaseHold.current ??= tracker?.hold() ?? null;
+  }, [animateKey]);
+
+  // An orbit change WITHOUT a key bump while a turn runs stops the turn. Two kinds:
+  // - an orbit DRAG (`dragMark`, set by IsoCanvas's pan hook callback): the drag hook applies its
+  //   delta to the requested orbit (the turn's destination), which would jump the camera there, so
+  //   the delta is re-based on what is ON SCREEN (review of holodeck#364). `onTakeover` hands the
+  //   re-based orbit back to the host; `override` shows it until that orbit arrives as a prop.
+  // - anything else (fit, a host setting the orbit) is absolute: the camera goes straight there
+  //   (re-basing it left Fit up to 90 degrees off home, review of holodeck#364).
+  // Declared after the key effect, which runs first in the same commit; a bump that came with
+  // the change (Q / E, reset) is not a takeover.
+  const keyAtOrbit = useRef(animateKey);
+  const orbitAtCommit = useRef(orbit);
+  const override = useRef<OrbitPose | null>(null);
+  const takeover = useRef(onTakeover);
+  takeover.current = onTakeover;
+  useLayoutEffect(() => {
+    if (override.current) {
+      const done = override.current.yaw === orbit.yaw && override.current.elevation === orbit.elevation;
+      override.current = null;
+      if (done) return;
+    }
+    const bumped = keyAtOrbit.current !== animateKey;
+    if (bumped || anim.current?.kind !== 'turn') return;
+    anim.current = null;
+    releaseHold.current?.();
+    releaseHold.current = null;
+    if (!dragMark.current) return;
+    const prev = orbitAtCommit.current;
+    const shown = current.current;
+    const next = clampOrbit({ yaw: shown.yaw + (orbit.yaw - prev.yaw), elevation: shown.elevation + (orbit.elevation - prev.elevation) });
+    override.current = next;
+    takeover.current(next);
+  }, [orbit.yaw, orbit.elevation]);
+  // The key and orbit as of the last commit, updated on EVERY commit (after the effect above), so
+  // a bump that changed no orbit (reset view while already home) does not read as a bump later.
+  useLayoutEffect(() => {
+    keyAtOrbit.current = animateKey;
+    orbitAtCommit.current = orbit;
+    dragMark.current = false;
+  });
 
   // The exit's hold ends once the orthographic camera is the default again.
   useEffect(() => {
@@ -300,13 +381,13 @@ function OrbitRig({
     if (!perspective) return;
     const a = anim.current;
     if (!a) {
-      place(orbitFrame(orbit));
+      place(orbitFrame(override.current ?? orbit));
       return;
     }
-    const to = a.kind === 'enter' ? orbitFrame(orbit) : flatFrameForPose(pose);
+    const to = a.kind === 'exit' ? flatFrameForPose(pose) : orbitFrame(orbit);
     const t = (performance.now() - a.start) / (VIEW_ANIM_SECONDS * 1000);
     if (t < 1) {
-      place(lerpFrame(a.from, to, t));
+      place(lerpFrame(a.from, to, t, a.kind !== 'turn'));
       return;
     }
     place(to);
@@ -359,6 +440,15 @@ export interface IsoCanvasProps {
   /** 3D camera direction around `target`. Controlled when set, else internal (set from the pose on each switch to 3D). */
   orbit?: OrbitPose;
   onOrbitChange?: (orbit: OrbitPose) => void;
+  /**
+   * Bump (any new value) in the same update as an `orbit` change to animate
+   * the camera to the new orbit instead of jumping: Q / E turns and "reset
+   * view" (holodeck#355). Drags never bump it, so they stay glued to the
+   * pointer. Instant under `prefers-reduced-motion`; the rendered signal is
+   * held until the turn lands. IsoCanvas's own "reset view" button does this
+   * itself.
+   */
+  orbitAnimationKey?: number;
   /** Hide the view toggle (Iso | 2D | 3D) and rotate / reset buttons. Snapshot renders turn this off. */
   showControls?: boolean;
   /** Idle cursor. While a pan is in progress the canvas shows `grabbing`. */
@@ -410,6 +500,7 @@ export function IsoCanvas({
   onViewModeChange,
   orbit: orbitProp,
   onOrbitChange,
+  orbitAnimationKey = 0,
   showControls = true,
   cursor,
   showGrid = true,
@@ -434,6 +525,9 @@ export function IsoCanvas({
   const [orbitInternal, setOrbitInternal] = useState<OrbitPose>(() => orbitFromPose(pose));
   const orbit = orbitProp ?? orbitInternal;
   const setOrbit = onOrbitChange ?? setOrbitInternal;
+  const orbitDragMark = useRef(false);
+  // The built-in "reset view" button's own animation requests, added to the host's key.
+  const [ownTurns, setOwnTurns] = useState(0);
   // The perspective camera shows in 3D and during the 3D -> iso / 2D animation
   // (`exiting`, cleared by OrbitRig when it lands). Adjusted while rendering
   // (React's "storing information from previous renders" pattern), so the
@@ -499,7 +593,11 @@ export function IsoCanvas({
     forcePan,
     mode,
     orbit,
-    onOrbitChange: setOrbit,
+    onOrbitChange: (o) => {
+      // Tells OrbitRig this orbit change is a drag (re-based if it lands mid-turn).
+      orbitDragMark.current = true;
+      setOrbit(o);
+    },
   });
 
   return (
@@ -550,6 +648,9 @@ export function IsoCanvas({
           orbit={orbit}
           zoom={zoom}
           target={target}
+          animateKey={orbitAnimationKey + ownTurns}
+          dragMark={orbitDragMark}
+          onTakeover={setOrbit}
           onExitDone={onExitDone}
         />
         {captureRef ? <SceneCapture captureRef={captureRef} /> : null}
@@ -599,7 +700,13 @@ export function IsoCanvas({
         </div>
         {mode === '3d' ? (
           // Rotation in 3D is a drag; "reset view" goes back to the direction 3D was entered from.
-          <button type="button" onClick={() => setOrbit(orbitFromPose(pose))}>
+          <button
+            type="button"
+            onClick={() => {
+              setOwnTurns((n) => n + 1);
+              setOrbit(resetOrbit(orbit, pose));
+            }}
+          >
             reset view
           </button>
         ) : (
