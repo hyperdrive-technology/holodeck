@@ -52,7 +52,7 @@ To register it for a client (`.mcp.json`, project scope):
 | `scene_get` | read | Summary or full JSON, optionally only some objects; returns the `etag` |
 | `scene_validate` | read | Studio import checks on a file or a JSON value |
 | `scene_export` | read (author to write `out`) | Validated document JSON or the components CSV |
-| `scene_render` | read (author to write `out`) | PNG of the document as the studio draws it (headless Chromium + WebGPU), returned as image content |
+| `scene_render` | read (author to write `out`) | PNG of the document as the studio draws it (headless Chromium + WebGPU), returned as image content. Optional `view` (iso / 2d / 3d), `azimuth` (degrees from the home view), 3d `elevation` / `distance` |
 | `scene_new` | author | Empty document, the playground starter (bound `holodeck.sim` connection) or `packaging-line` (discrete parts with physics; `scene_render` draws it after a fixed 30 s simulation preroll) |
 | `scene_add_object` | author | Place a part (palette defaults; inline parts attach to pipes); run parts from `x,y` to `to` |
 | `scene_update_params` | author | Params (`null` = back to default) and placement fields (`fillColor`, `opacity`, `meta`...) |
@@ -61,8 +61,8 @@ To register it for a client (`.mcp.json`, project scope):
 | `scene_remove` | author | Delete objects; pipe ends on them are freed; groups go whole |
 | `scene_bind` | author | Bind a param to a provider signal, or unbind (`null`) |
 | `playground_status` | read | Is `pnpm playground` running with its bridge, which tabs are connected (never an error) |
-| `playground_state` | read | The live tab's scene (saved or not), etag, active tab, save status, selection, connection states, live values |
-| `playground_screenshot` | read (author to write `out`) | PNG of the live canvas (current camera, live values) |
+| `playground_state` | read | The live tab's scene (saved or not), etag, active tab, view mode, save status, selection, connection states, live values |
+| `playground_screenshot` | read (author to write `out`) | PNG of the live canvas (current camera, live values), or from `view` / `azimuth` / `elevation` / `distance` like `scene_render` (the tab returns to the user's view after) |
 | `provider_list` | read | Installed providers: capabilities, source syntax, secret-free config schema, secrets the user enters |
 | `provider_connect` | author | Add or replace a secret-free connection (the studio's credential rules) |
 | `provider_browse` | read | A connection's signal tree; on a file only the offline simulator, on `@playground` the tab's live session |

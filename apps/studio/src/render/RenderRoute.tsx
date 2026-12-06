@@ -9,6 +9,10 @@
  *   `data-render-state` (`pending` | `ready` | `unsupported` without WebGPU).
  * Problems with the input are listed in `[data-testid="render-problems"]`.
  *
+ * An optional view (`RENDER_VIEW_GLOBAL`, holodeck#354: mode, direction, 3D
+ * elevation / distance) mounts the editor straight in that mode and fits it
+ * from that direction; without one the picture is the iso home view.
+ *
  * Discrete parts (`holodeck.physics.part`) are simulated before the one
  * drawing: a fixed `RENDER_SIM_PREROLL_SECONDS` of fixed steps, then paused,
  * so the same document always renders the same cartons in the same places
