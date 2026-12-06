@@ -78,3 +78,35 @@ describe('LiveValues', () => {
     expect(formatLiveValue('#fee2e2')).toBe('#fee2e2');
   });
 });
+
+describe('SimulationControls', () => {
+  it('runs, pauses, steps one fixed tick and resets the world', async () => {
+    const { SimWorld } = await import('@holodeck/physics');
+    const { SimulationControls } = await import('./ViewerPanel');
+    const world = await SimWorld.create({ setup: (w) => void w.spawnCargo({ size: { x: 0.4, y: 0.3, z: 0.3 }, position: { x: 0, y: 1, z: 0 } }) });
+    try {
+      render(<SimulationControls world={world} />);
+      const panel = screen.getByTestId('viewer-simulation');
+      expect(panel).toHaveAttribute('data-sim-paused', 'false');
+      fireEvent.click(screen.getByTestId('sim-run'));
+      expect(world.paused).toBe(true);
+      expect(panel).toHaveAttribute('data-sim-paused', 'true');
+      expect(screen.getByTestId('sim-run')).toHaveTextContent('Run');
+      fireEvent.click(screen.getByTestId('sim-step'));
+      fireEvent.click(screen.getByTestId('sim-step'));
+      expect(world.tick).toBe(2);
+      fireEvent.click(screen.getByTestId('sim-reset'));
+      expect(world.tick).toBe(0);
+      expect(world.paused).toBe(true);
+      fireEvent.click(screen.getByTestId('sim-run'));
+      expect(world.paused).toBe(false);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('the panel shows the controls only when given a world', () => {
+    render(<ViewerPanel connections={[]} statuses={{}} metrics={{}} paused={false} onPausedChange={() => {}} />);
+    expect(screen.queryByTestId('viewer-simulation')).toBeNull();
+  });
+});

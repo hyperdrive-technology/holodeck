@@ -9,6 +9,12 @@
  *   `data-render-state` (`pending` | `ready` | `unsupported` without WebGPU).
  * Problems with the input are listed in `[data-testid="render-problems"]`.
  *
+ * Discrete parts (`holodeck.physics.part`) are simulated before the one
+ * drawing: a fixed `RENDER_SIM_PREROLL_SECONDS` of fixed steps, then paused,
+ * so the same document always renders the same cartons in the same places
+ * (deterministic). The editor mounts only once that world is ready, so the
+ * rendered signal never reports a frame without them.
+ *
  * A model input (`data-render-input="model"`, `blender_preview`) draws one GLB
  * as a data-only part in a one-object scene, on a fresh registry holding only
  * the editor built-ins plus that part: the host's packages are not involved,
@@ -18,11 +24,15 @@
 import { HOLODECK_KINDS, type ContributionRegistry } from '@holodeck/sdk';
 import { createIsoRegistryWithBuiltins, GRID_CELL_SIZE, ISO_ENGINE_ID, ProcessEditor } from '@holodeck/editor-2.5d-react';
 import { useMemo } from 'react';
+import { useIsoSimulation } from '@holodeck/library-discrete';
 import type { IsoPartDefinition, IsoSceneFile } from '@holodeck/editor-2.5d-react';
 import { useStudio } from '../studio-context';
 import { readRenderInput, RENDER_INPUT_GLOBAL, type RenderModel } from './render-input';
 
 const noop = () => {};
+
+/** Simulated seconds before a render of a scene with discrete parts (the first carton reaches the stop at ~20 s; the queue builds behind it). */
+export const RENDER_SIM_PREROLL_SECONDS = 30;
 
 /** Part id of the model being previewed (only ever in the preview's own registry). */
 export const RENDER_MODEL_PART_ID = 'holodeck.render:model';
@@ -80,9 +90,15 @@ export function RenderRoute({ input: given }: { input?: Record<string, unknown> 
       </div>
     );
   }
+  return <DocumentRender scene={(input.document as { body: IsoSceneFile }).body} registry={host.registry} root={root} />;
+}
+
+function DocumentRender({ scene, registry, root }: { scene: IsoSceneFile; registry: ContributionRegistry; root: Record<string, string> }) {
+  const sim = useIsoSimulation({ objects: scene.objects, registry, preroll: RENDER_SIM_PREROLL_SECONDS, startPaused: true });
+  const waiting = sim.active && !sim.world;
   return (
-    <div {...root}>
-      <ProcessEditor scene={(input.document as { body: IsoSceneFile }).body} onChange={noop} mode="run" chrome="canvas" registry={host.registry} />
+    <div {...root} data-render-simulation={sim.active ? (sim.world ? 'ready' : 'pending') : 'none'}>
+      {waiting ? null : <ProcessEditor scene={scene} onChange={noop} mode="run" chrome="canvas" registry={registry} metrics={sim.metrics} sceneChildren={sim.layer} />}
     </div>
   );
 }

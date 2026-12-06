@@ -17,7 +17,9 @@
   "dependencies": {
     "@holodeck/editor-2.5d-react": "file:../../packages/editor-2.5d-react",
     "@holodeck/library-cloud": "file:../../packages/library-cloud",
+    "@holodeck/library-discrete": "file:../../packages/library-discrete",
     "@holodeck/library-process": "file:../../packages/library-process",
+    "@holodeck/physics": "file:../../packages/physics",
     "@holodeck/provider-aws": "file:../../packages/provider-aws",
     "@holodeck/provider-http": "file:../../packages/provider-http",
     "@holodeck/sdk": "file:../../../holodeck-sdk/ts",
@@ -61,7 +63,7 @@
     "ws": "8.22.1"
   },
   "engines": {
-    "node": ">=26.13.0"
+    "node": ">=26.14.0"
   },
   "packageManager": "pnpm@12.16.1"
 }

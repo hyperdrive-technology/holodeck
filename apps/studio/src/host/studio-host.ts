@@ -16,6 +16,7 @@ import { createHost, type StudioPackage } from './document-checks';
 import { PROVIDER_PACKAGES } from './provider-packages';
 import { CLOUD_PACKAGE } from './cloud-package';
 import { PROCESS_PACKAGE } from './process-package';
+import { DISCRETE_PACKAGE } from './discrete-package';
 
 export * from './document-checks';
 
@@ -26,6 +27,7 @@ export const STUDIO_PACKAGES: readonly StudioPackage[] = [
   { manifest: ISO_PACKAGE_MANIFEST, module: isoPackage },
   CLOUD_PACKAGE,
   PROCESS_PACKAGE,
+  DISCRETE_PACKAGE,
   ...PROVIDER_PACKAGES,
 ];
 

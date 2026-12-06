@@ -172,9 +172,15 @@ importers:
       '@holodeck/library-cloud':
         specifier: file:../library-cloud
         version: file:../library-cloud
+      '@holodeck/library-discrete':
+        specifier: file:../library-discrete
+        version: file:../library-discrete(@holodeck/editor-2.5d-react@file:../editor-2.5d-react(@types/react@19.3.0)(@types/three@0.187.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@react-three/fiber@9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(react@19.3.1)(three@0.186.1)
       '@holodeck/library-process':
         specifier: file:../library-process
         version: file:../library-process
+      '@holodeck/physics':
+        specifier: file:../physics
+        version: file:../physics(@react-three/fiber@9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(react@19.3.1)(three@0.186.1)
       '@holodeck/provider-aws':
         specifier: file:../provider-aws
         version: file:../provider-aws
@@ -303,6 +309,9 @@ packages:
 
   '@dimforge/rapier3d-compat@0.12.0':
     resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
+
+  '@dimforge/rapier3d-deterministic-compat@0.21.0':
+    resolution: {integrity: sha512-n7JuU62Obljlgq+OeH2DHhTmRSjRzwuJPl54tS9pFIzVQyvXsO5CH+a5KkIRBtnFWDbg1Zicv9BulG0jfBAopA==}
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -471,9 +480,33 @@ packages:
     resolution: {directory: ../library-cloud, type: directory}
     engines: {node: '>=26.13.0'}
 
+  '@holodeck/library-discrete@file:../library-discrete':
+    resolution: {directory: ../library-discrete, type: directory}
+    engines: {node: '>=26.13.0'}
+    peerDependencies:
+      '@holodeck/editor-2.5d-react': ^0.1.0
+      '@react-three/fiber': ^9.0.0
+      react: ^19.0.0
+      three: '>=0.170.0'
+
   '@holodeck/library-process@file:../library-process':
     resolution: {directory: ../library-process, type: directory}
     engines: {node: '>=26.13.0'}
+
+  '@holodeck/physics@file:../physics':
+    resolution: {directory: ../physics, type: directory}
+    engines: {node: '>=26.13.0'}
+    peerDependencies:
+      '@react-three/fiber': ^9.0.0
+      react: ^19.0.0
+      three: '>=0.170.0'
+    peerDependenciesMeta:
+      '@react-three/fiber':
+        optional: true
+      react:
+        optional: true
+      three:
+        optional: true
 
   '@holodeck/provider-aws@file:../provider-aws':
     resolution: {directory: ../provider-aws, type: directory}
@@ -485,7 +518,7 @@ packages:
 
   '@holodeck/sdk@file:../../../holodeck-sdk/ts':
     resolution: {directory: ../../../holodeck-sdk/ts, type: directory}
-    engines: {node: '>=26'}
+    engines: {node: '>=26.13.0'}
 
   '@hono/node-server@2.1.6':
     resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
@@ -2091,6 +2124,8 @@ snapshots:
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 
+  '@dimforge/rapier3d-deterministic-compat@0.21.0': {}
+
   '@esbuild/aix-ppc64@0.27.7':
     optional: true
 
@@ -2191,9 +2226,27 @@ snapshots:
     dependencies:
       '@holodeck/sdk': file:../../../holodeck-sdk/ts
 
+  '@holodeck/library-discrete@file:../library-discrete(@holodeck/editor-2.5d-react@file:../editor-2.5d-react(@types/react@19.3.0)(@types/three@0.187.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@react-three/fiber@9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(react@19.3.1)(three@0.186.1)':
+    dependencies:
+      '@holodeck/editor-2.5d-react': file:../editor-2.5d-react(@types/react@19.3.0)(@types/three@0.187.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@holodeck/physics': file:../physics(@react-three/fiber@9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(react@19.3.1)(three@0.186.1)
+      '@holodeck/sdk': file:../../../holodeck-sdk/ts
+      '@react-three/fiber': 9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1)
+      react: 19.3.1
+      three: 0.186.1
+
   '@holodeck/library-process@file:../library-process':
     dependencies:
       '@holodeck/sdk': file:../../../holodeck-sdk/ts
+
+  '@holodeck/physics@file:../physics(@react-three/fiber@9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(react@19.3.1)(three@0.186.1)':
+    dependencies:
+      '@dimforge/rapier3d-deterministic-compat': 0.21.0
+      '@holodeck/sdk': file:../../../holodeck-sdk/ts
+    optionalDependencies:
+      '@react-three/fiber': 9.8.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1)
+      react: 19.3.1
+      three: 0.186.1
 
   '@holodeck/provider-aws@file:../provider-aws':
     dependencies:

@@ -19,6 +19,7 @@ import {
   type HolodeckPackageModule,
 } from '@holodeck/sdk';
 import { ISO_ENGINE_ID, IsoDocumentError, loadIsoDocument, type IsoSceneFile } from '@holodeck/editor-2.5d-react';
+import { PHYSICS_PART_KIND_DEF } from '@holodeck/physics';
 import { usedIsoContributions } from '../documents/iso-scene';
 import { connectionConfigProblems, credentialInText } from '../connections/credentials';
 
@@ -31,6 +32,9 @@ export interface StudioPackage {
 export async function createHost(name: string, engines: readonly HolodeckEngine[], packages: readonly StudioPackage[]): Promise<HolodeckHost> {
   const host = new HolodeckHost({ name });
   for (const engine of engines) host.registerEngine(engine);
+  // Physics parts (`holodeck.physics.part`, @holodeck/physics) have no engine of their own:
+  // the host registers the kind so a library's physics contributions install (docs/DISCRETE_SIM.md).
+  if (!host.registry.hasKind(PHYSICS_PART_KIND_DEF.kind)) host.registry.registerKind(PHYSICS_PART_KIND_DEF);
   for (const pkg of packages) await host.installPackage(pkg.manifest, pkg.module);
   return host;
 }

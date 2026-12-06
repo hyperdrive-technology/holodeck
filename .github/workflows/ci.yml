@@ -118,7 +118,7 @@ jobs:
         with:
           version: 12.16.1
 
-      # Node 26.13.0 (repo .node-version; every engines field is >=26.13.0).
+      # Node 26.14.0 (repo .node-version; every engines field is >=26.14.0).
       - uses: actions/setup-node@v4
         if: steps.scope.outputs.run == 'true'
         with:
@@ -186,13 +186,15 @@ jobs:
   #   library-process: shipped process GLBs and their node contract checked without
   #     Blender (the rebuild is blender-drift.yml); its tests also read
   #     blender/parts/process (catalogue guard) and docs/assets/process-catalog.md.
+  #   physics: the Rapier SimWorld (Node, WASM inlined); deterministic headless runs,
+  #     no browser (docs/DISCRETE_SIM.md).
   small-packages:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
-    name: flow-runtime, provider-http, library-cloud, library-process, provider-aws, assets-aws, scripts
+    name: flow-runtime, provider-http, library-cloud, library-process, provider-aws, assets-aws, physics, scripts
     runs-on: boat
     timeout-minutes: 30
     env:
-      PACKAGES: flow-runtime provider-http library-cloud library-process provider-aws assets-aws
+      PACKAGES: flow-runtime provider-http library-cloud library-process provider-aws assets-aws physics
       # None of these packages has render tests.
       HOLODECK_SKIP_RENDER_TESTS: '1'
     steps:
@@ -219,7 +221,7 @@ jobs:
           echo "Using holodeck-sdk ref: $ref"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      # All six packages run, or none. They have hidden test-time links that
+      # All seven packages run, or none. They have hidden test-time links that
       # package.json does not show: assets-aws tests import provider-aws
       # DEFAULT_PART_HINTS, library-cloud/library-process/assets-aws conformance tests
       # consume the editor-2.5d-react contracts, and library-process reads
@@ -271,6 +273,7 @@ jobs:
             holodeck/packages/library-process/pnpm-lock.yaml
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/assets-aws/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
 
       # Repo-level scripts (smoke-dist, vite-consumer-check helpers, ci-scope):
       # node:test, no install. Any change under scripts/ selects every package, so
@@ -357,7 +360,7 @@ jobs:
         run: |
           if ! command -v node >/dev/null; then echo "no node on the image yet: run"; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           node holodeck/scripts/ci-scope.mjs --cwd holodeck --event "$EVENT" --base "$BASE_SHA" --sdk-ref "$SDK_REF" \
-            --paths '^apps/studio/' --paths '^packages/(editor-2\.5d-react|provider-http|provider-aws|library-cloud|library-process|mcp)/' \
+            --paths '^apps/studio/' --paths '^packages/(editor-2\.5d-react|provider-http|provider-aws|library-cloud|library-process|physics|library-discrete|mcp)/' \
             --paths '^blender/(parts/)?[^/]+\.py$'
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
@@ -385,6 +388,8 @@ jobs:
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/library-cloud/pnpm-lock.yaml
             holodeck/packages/library-process/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
+            holodeck/packages/library-discrete/pnpm-lock.yaml
             holodeck/apps/studio/pnpm-lock.yaml
             holodeck/packages/mcp/pnpm-lock.yaml
 
@@ -409,6 +414,19 @@ jobs:
           for p in provider-http provider-aws library-cloud library-process; do
             (cd holodeck/packages/$p && pnpm install --frozen-lockfile && pnpm build)
           done
+
+      # Discrete parts (docs/DISCRETE_SIM.md): library-discrete renders through the BUILT
+      # editor (applyHolodeckStyle) and depends on @holodeck/physics (file: dep, copied at
+      # install), so it is checked here, after the editor build, with physics built first.
+      # physics' own full gate runs in small-packages.
+      - name: library-discrete (with physics built)
+        if: steps.scope.outputs.run == 'true'
+        working-directory: holodeck
+        env:
+          HOLODECK_SKIP_RENDER_TESTS: '1'
+        run: |
+          (cd packages/physics && pnpm install --frozen-lockfile && pnpm build)
+          scripts/ci-package.sh library-discrete
 
       - name: Install
         if: steps.scope.outputs.run == 'true'
