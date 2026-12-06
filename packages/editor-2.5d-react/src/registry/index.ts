@@ -14,7 +14,9 @@ export {
   isIsoInspectorPanel,
   isParamSpec,
   ISO_PART_ORIGINS,
+  partConnectionProblems,
 } from './kinds';
+export * from './nozzles';
 export {
   IsoRegistryProvider,
   useIsoRegistry,

@@ -51,6 +51,26 @@ declare module '@holodeck/editor-2.5d-react/contracts' {
 
   export type IsoPartOrigin = 'floor' | 'pipe-axis';
 
+  export type PipeSize = 'DN15' | 'DN25' | 'DN40' | 'DN50' | 'DN80' | 'DN100' | 'DN150';
+  export interface IsoNozzle {
+    at: readonly [number, number, number];
+    facing: '+x' | '-x' | '+y' | '-y' | '+z' | '-z';
+    size: PipeSize;
+    mouth?: 'round' | 'rect';
+    end?: 'flange' | 'weld' | 'thread' | 'clamp';
+    role?: 'inlet' | 'outlet' | 'process' | 'drain' | 'vent' | 'instrument';
+    label?: string;
+  }
+  export interface IsoPartPort {
+    x: number;
+    y: number;
+    dir: 'n' | 'e' | 's' | 'w';
+  }
+  export function gridPortOfNozzle(nozzle: IsoNozzle, origin?: IsoPartOrigin): IsoPartPort | null;
+  export function nozzleMapProblems(nozzles: unknown, where?: string): string[];
+  export function partConnectionProblems(item: Record<string, unknown>): string[];
+  export function pipeSizeOfRadius(radius: number): PipeSize | undefined;
+
   export const ISO_KINDS: readonly ContributionKind[];
   export const ISO_PART_ORIGINS: readonly IsoPartOrigin[];
   export const BUILTIN_ISO_ANIMATORS: readonly IsoAnimator[];
