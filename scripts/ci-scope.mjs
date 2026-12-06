@@ -37,8 +37,8 @@
  * Tests: scripts/ci-scope.test.mjs (node --test "scripts/**\/*.test.mjs").
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Paths every job depends on: the workflows, the SDK ref pin, the toolchain
@@ -70,13 +70,18 @@ export const INERT_PATHS = [
  * A job's paths must list every directory its tests read, not just its own package:
  * - editor-2.5d-react: models-contract needs one GLB per blender/parts/*.py, and the logo/objects
  *   tests load packages/library-cloud/assets/models.
- * - small-packages: all five packages run, or none. assets-aws tests import provider-aws
- *   DEFAULT_PART_HINTS, and library-cloud/assets-aws conformance tests consume the
- *   editor-2.5d-react contracts, so a change to any of them (or to editor-2.5d-react) selects all.
+ * - small-packages: all seven packages (ci.yml PACKAGES) run, or none. assets-aws tests import
+ *   provider-aws DEFAULT_PART_HINTS, library-cloud/library-process/assets-aws conformance tests
+ *   consume the editor-2.5d-react contracts, and library-process reads library-cloud's parts
+ *   (unique ids), blender/parts/process (catalogue guard) and docs/assets/process-catalog.md, so a
+ *   change to any of them (or to editor-2.5d-react) selects all.
  * - studio: the studio and the MCP server consume the BUILT editor-2.5d-react, provider-http,
- *   provider-aws and library-cloud (file: deps), and the MCP server bundles apps/studio/src.
+ *   provider-aws, library-cloud, library-process, physics and library-discrete (file: deps), the
+ *   MCP server bundles apps/studio/src, and the MCP Blender tests copy blender/holodeck_bpy.py and
+ *   the top-level part scripts (holodeck#287). library-discrete's gate runs in this job too.
  * - blender-drift (shared: false): only the Blender scripts, the GLBs and their build tooling feed
- *   the rebuild; other workflows, scripts/ and root config do not.
+ *   the rebuild (library-cloud, library-process and editor-2.5d-react's valve); other workflows,
+ *   scripts/ and root config do not.
  * The other two package legs read only their own package (checked 2026-11-03 with rg for ../../
  * reads). scripts/ci-scope.test.mjs pins the cross-reads and that the workflows use --job.
  */
@@ -84,13 +89,26 @@ export const JOBS = {
   'editor-2.5d-react': { paths: ['^(packages/(editor-2\\.5d-react|library-cloud)|blender)/'] },
   'editor-2d-react': { paths: ['^packages/editor-2d-react/'] },
   'viewer-3d-react': { paths: ['^packages/viewer-3d-react/'] },
-  'small-packages': { paths: ['^packages/(flow-runtime|provider-http|library-cloud|provider-aws|assets-aws|editor-2\\.5d-react)/'] },
-  studio: { paths: ['^apps/studio/', '^packages/(editor-2\\.5d-react|provider-http|provider-aws|library-cloud|mcp)/'] },
+  'small-packages': {
+    paths: [
+      '^packages/(flow-runtime|provider-http|library-cloud|library-process|provider-aws|assets-aws|physics|editor-2\\.5d-react)/',
+      '^blender/parts/process/',
+      '^docs/assets/process-catalog\\.md$',
+    ],
+  },
+  studio: {
+    paths: [
+      '^apps/studio/',
+      '^packages/(editor-2\\.5d-react|provider-http|provider-aws|library-cloud|library-process|physics|library-discrete|mcp)/',
+      '^blender/(parts/)?[^/]+\\.py$',
+    ],
+  },
   'blender-drift': {
     shared: false,
     paths: [
       '^blender/',
       '^packages/library-cloud/',
+      '^packages/library-process/',
       '^packages/editor-2\\.5d-react/assets/models/',
       '^packages/editor-2\\.5d-react/scripts/build-parts\\.mjs$',
       '^packages/editor-2\\.5d-react/src/models/',
@@ -176,4 +194,24 @@ function main() {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\n`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+/**
+ * True when the module at `moduleUrl` is the process entry point (`process.argv[1]`). Node loads a
+ * module by its real path (symlinks resolved), while argv[1] keeps symlink components (macOS /tmp
+ * is /private/tmp; a worktree reached through a link), so both sides are canonicalised. Comparing
+ * raw paths made a run through a symlinked path skip main() and exit 0: here that writes no
+ * `run=` output, so every scoped CI step would skip and the job pass (fail open). Same fix as
+ * wormhole 91e5521 / holodeck-sdk#58. Shared with scripts/dev-check.mjs.
+ */
+export function isEntryPoint(moduleUrl, argv1) {
+  if (!argv1) return false;
+  const real = (p) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  return real(fileURLToPath(moduleUrl)) === real(argv1);
+}
+
+if (isEntryPoint(import.meta.url, process.argv[1])) main();

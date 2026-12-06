@@ -11,7 +11,16 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ALLOWED_PACKAGES = new Set(['@holodeck/sdk', '@holodeck/editor-2.5d-react', '@holodeck/provider-http', '@holodeck/provider-aws']);
+// @holodeck/physics: the main and holodeck-package entries are React- and three-free
+// (Rapier is a dynamic import used only when a world is built, never by this server).
+const ALLOWED_PACKAGES = new Set([
+  '@holodeck/sdk',
+  '@holodeck/editor-2.5d-react',
+  '@holodeck/provider-http',
+  '@holodeck/provider-aws',
+  '@holodeck/physics',
+  '@holodeck/physics/holodeck-package',
+]);
 
 function specifiers(file: string): string[] {
   const text = readFileSync(file, 'utf8');

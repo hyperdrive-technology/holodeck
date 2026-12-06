@@ -11,7 +11,9 @@
  * tabs keeps unsaved edits, the selection and the undo history.
  */
 
-import { ISO_ENGINE_ID, ProcessEditor, type IsoMetrics } from '@holodeck/editor-2.5d-react';
+import { ISO_ENGINE_ID, ProcessEditor, VIEW_MODE_LABELS, VIEW_MODES, type IsoMetrics, type ViewMode } from '@holodeck/editor-2.5d-react';
+import { useIsoSimulation } from '@holodeck/library-discrete';
+import { useStore } from '@tanstack/react-store';
 import { useHotkeys } from '@tanstack/react-hotkeys';
 import { useQuery } from '@tanstack/react-query';
 import { EyeIcon, PencilRulerIcon, Redo2Icon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
@@ -40,9 +42,11 @@ import { describeSaveStatus } from '../features/save-status';
 import { hasUncommittedDraft } from '../features/fields';
 import { focusLibrarySearch } from '../features/StudioHotkeys';
 import { useDocumentSession } from '../features/use-document-session';
-import { ensurePlaygroundDocument, PLAYGROUND_TABS, playgroundStarter, type PlaygroundTab } from './playground-state';
+import { ensurePlaygroundDocument, PLAYGROUND_TABS, playgroundPackagingSample, playgroundProcessSample, playgroundStarter, type PlaygroundTab } from './playground-state';
 import { PLAYGROUND_DOCUMENT_ID } from './starter';
 import { connectionProblems, ViewerPanel } from './ViewerPanel';
+import { useMcpBridge } from './use-mcp-bridge';
+import { setPlaygroundViewMode, viewModeStore } from './view-mode-pref';
 
 export const playgroundKeys = { document: ['playground', 'document'] as const };
 
@@ -201,6 +205,33 @@ const TAB_META: Record<PlaygroundTab, { label: string; icon: typeof EyeIcon; hin
   viewer: { label: 'Viewer', icon: EyeIcon, hint: 'Run the scene: objects follow the incoming data' },
 };
 
+const VIEW_MODE_HINT: Record<ViewMode, string> = {
+  iso: 'Isometric view (1)',
+  '2d': 'Top-down 2D view (2)',
+  '3d': '3D free camera: drag to orbit, right-drag or Shift+drag to pan, wheel to dolly (3)',
+};
+
+/** Segmented Iso | 2D | 3D toggle in the playground header (Edit and Viewer). */
+function ViewModeToggle({ value, onChange }: { value: ViewMode; onChange: (mode: ViewMode) => void }) {
+  return (
+    <div role="group" aria-label="View" className="flex items-center rounded-md border p-0.5" data-testid="playground-view-mode" data-view-mode={value}>
+      {VIEW_MODES.map((m) => (
+        <button
+          key={m}
+          type="button"
+          aria-pressed={value === m}
+          title={VIEW_MODE_HINT[m]}
+          data-testid={`playground-view-${m}`}
+          onClick={() => onChange(m)}
+          className="inline-flex h-6 items-center rounded-sm px-2 text-xs font-medium text-muted-foreground hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+        >
+          {VIEW_MODE_LABELS[m]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const SAVE_TEXT: Record<SaveStatus['kind'], string> = { saved: 'Saved', saving: 'Saving…', error: 'Not saved', conflict: 'Not saved (changed in another tab)' };
 
 function PlaygroundWorkspace({
@@ -224,12 +255,24 @@ function PlaygroundWorkspace({
   const { doc, writerState, live, conflict, editorRef } = session;
   const [resetOpen, setResetOpen] = useState(false);
   const viewing = tab === 'viewer';
+  // Iso | 2D | 3D: a per-browser preference (view-mode-pref.ts), never written into the document.
+  const viewMode = useStore(viewModeStore);
 
   // Pause freezes what the Viewer shows (the providers keep running), so
   // resuming jumps straight to the current values.
   const [frozen, setFrozen] = useState<IsoMetrics | null>(null);
   const setPaused = useCallback((paused: boolean) => setFrozen(paused ? live.metrics : null), [live.metrics]);
-  const metrics = viewing && frozen ? frozen : live.metrics;
+  const liveMetrics = viewing && frozen ? frozen : live.metrics;
+  // Discrete parts simulate in the Viewer tab (docs/DISCRETE_SIM.md); the Edit tab shows the layout.
+  // Their own outputs (a photo-eye's `blocked`) are merged into what the canvas shows.
+  const sim = useIsoSimulation({
+    objects: doc.body.objects,
+    registry: host.registry,
+    metrics: live.metrics,
+    enabled: viewing,
+    onError: (error) => notify({ tone: 'error', title: 'The simulation could not start', details: [error instanceof Error ? error.message : String(error)] }),
+  });
+  const metrics = sim.world ? mergeFrozen(sim.metrics, frozen) : liveMetrics;
   const connections = doc.connections ?? [];
   const problems = connectionProblems(connections, live.statuses);
 
@@ -271,6 +314,13 @@ function PlaygroundWorkspace({
       if (!replaced) setRebuilding(false);
     });
   }, [deletedElsewhere, onRecreate, session]);
+
+  // An agent's edits over the MCP bridge (`pnpm playground` only) wait while a
+  // dialog owns the working copy, as the canvas keyboard does.
+  const bridge = useMcpBridge(session, {
+    tab,
+    blocked: rebuilding ? 'the playground is being rebuilt' : conflict ? 'a save conflict dialog is open' : resetOpen ? 'the reset dialog is open' : null,
+  });
 
   // The studio shortcuts that make sense here (the canvas binds its own:
   // Mod+Z, Delete, arrows...). Mod+K is advertised in the library search box.
@@ -336,7 +386,14 @@ function PlaygroundWorkspace({
             </Button>
           </>
         ) : null}
+        <Separator orientation="vertical" className="mx-1 h-5!" />
+        <ViewModeToggle value={viewMode} onChange={setPlaygroundViewMode} />
         <div className="flex-1" />
+        {bridge === 'connected' ? (
+          <span className="px-2 text-xs text-muted-foreground" data-testid="playground-agent" title="An MCP agent can read and edit this scene (pnpm playground)">
+            Agent bridge on
+          </span>
+        ) : null}
         <span
           className={cn('px-2 text-xs', writerState.status.kind === 'error' || writerState.status.kind === 'conflict' ? 'text-destructive' : 'text-muted-foreground')}
           data-testid="playground-save-status"
@@ -377,6 +434,9 @@ function PlaygroundWorkspace({
               mode={viewing ? 'run' : 'edit'}
               chrome="canvas"
               metrics={metrics}
+              sceneChildren={sim.layer}
+              viewMode={viewMode}
+              onViewModeChange={setPlaygroundViewMode}
               // No canvas shortcuts (Mod+Z, Delete...) behind a modal: they would change the working copy under it.
               keyboard={!rebuilding && !conflict && !resetOpen}
             />
@@ -400,7 +460,7 @@ function PlaygroundWorkspace({
         </main>
         {viewing ? (
           <SidePanel side="right" storageKey={INSPECTOR_WIDTH_KEY} bounds={INSPECTOR_BOUNDS} label="Live data" testId="viewer-side">
-            <ViewerPanel connections={connections} statuses={live.statuses} metrics={metrics} paused={frozen !== null} onPausedChange={setPaused} />
+            <ViewerPanel connections={connections} statuses={live.statuses} metrics={metrics} paused={frozen !== null} onPausedChange={setPaused} simulation={sim.world} />
           </SidePanel>
         ) : (
           <SidePanel side="right" storageKey={INSPECTOR_WIDTH_KEY} bounds={INSPECTOR_BOUNDS} label="Inspector" testId="inspector-panel">
@@ -427,14 +487,38 @@ function PlaygroundWorkspace({
           <DialogHeader>
             <DialogTitle>Reset the playground?</DialogTitle>
             <DialogDescription>
-              The scene, its connections and bindings go back to the starter. Your changes and the undo history are discarded (export from the studio first
-              to keep a copy).
+              The scene, its connections and bindings go back to the starter, to the process-parts sample (valves, a motor, a heat exchanger, a
+              transmitter and a cabinet on simulated data), or to the packaging-line sample (conveyors, cartons, a photo-eye and a blade stop
+              simulated with physics). Your changes and the undo history are discarded (export from the studio first to keep a
+              copy).
             </DialogDescription>
           </DialogHeader>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <DialogClose asChild>
               <Button variant="outline">Cancel</Button>
             </DialogClose>
+            <Button
+              variant="outline"
+              data-testid="load-packaging-sample"
+              onClick={() => {
+                setResetOpen(false);
+                setFrozen(null);
+                session.replace(playgroundPackagingSample(host));
+              }}
+            >
+              Load the packaging-line sample
+            </Button>
+            <Button
+              variant="outline"
+              data-testid="load-process-sample"
+              onClick={() => {
+                setResetOpen(false);
+                setFrozen(null);
+                session.replace(playgroundProcessSample(host));
+              }}
+            >
+              Load the process-parts sample
+            </Button>
             <Button
               variant="destructive"
               onClick={() => {
@@ -494,4 +578,16 @@ function PlaygroundWorkspace({
       ) : null}
     </div>
   );
+}
+
+/**
+ * While the simulation runs, the Viewer's Pause freezes the provider values
+ * (`frozen`) but the part outputs keep coming from the simulation, which has
+ * its own pause. Frozen host values win over the simulation's, as live ones do.
+ */
+function mergeFrozen(simMetrics: IsoMetrics, frozen: IsoMetrics | null): IsoMetrics {
+  if (!frozen) return simMetrics;
+  const out: IsoMetrics = { ...simMetrics };
+  for (const [id, values] of Object.entries(frozen)) out[id] = { ...simMetrics[id], ...values };
+  return out;
 }

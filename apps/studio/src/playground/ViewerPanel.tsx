@@ -1,6 +1,8 @@
 import type { ConnectionState, ProviderConnection } from '@holodeck/sdk';
 import type { IsoMetrics } from '@holodeck/editor-2.5d-react';
-import { PauseIcon, PlayIcon } from 'lucide-react';
+import { PauseIcon, PlayIcon, RotateCcwIcon, StepForwardIcon } from 'lucide-react';
+import type { SimWorld } from '@holodeck/physics';
+import { useSimStatus } from '@holodeck/physics/react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { StatusBadge } from '../features/connections/StatusBadge';
@@ -19,9 +21,43 @@ export function connectionProblems(
 }
 
 /**
+ * Run / pause, single-step and reset of the discrete-part simulation
+ * (`@holodeck/physics`), shown when the scene has physics parts. Independent
+ * of the feed's Pause: that freezes provider values, this freezes the world.
+ */
+export function SimulationControls({ world }: { world: SimWorld }) {
+  const status = useSimStatus(world);
+  return (
+    <div className="flex flex-col gap-2 px-4" data-testid="viewer-simulation" data-sim-paused={status.paused ? 'true' : 'false'}>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Simulation</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          aria-pressed={status.paused}
+          data-testid="sim-run"
+          onClick={() => (status.paused ? world.resume() : world.pause())}
+          title={status.paused ? 'Run the simulation' : 'Pause the simulation (cartons stop where they are)'}
+        >
+          {status.paused ? <PlayIcon /> : <PauseIcon />} {status.paused ? 'Run' : 'Pause'}
+        </Button>
+        <Button variant="outline" size="sm" className="h-7" data-testid="sim-step" onClick={() => world.stepOnce()} title="Advance one fixed step (1/60 s); pauses first">
+          <StepForwardIcon /> Step
+        </Button>
+        <Button variant="outline" size="sm" className="h-7" data-testid="sim-reset" onClick={() => world.reset()} title="Start the simulation again from the scene (no cartons)">
+          <RotateCcwIcon /> Reset
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * The Viewer tab's side panel: one status badge per connection (with the
- * provider's message when it has one), pause / resume of the feed, and the
- * live values as a table (LiveValues, `visible`).
+ * provider's message when it has one), pause / resume of the feed, the
+ * simulation controls when the scene simulates, and the live values as a
+ * table (LiveValues, `visible`).
  */
 export function ViewerPanel({
   connections,
@@ -29,12 +65,15 @@ export function ViewerPanel({
   metrics,
   paused,
   onPausedChange,
+  simulation,
 }: {
   connections: readonly ProviderConnection[];
   statuses: Readonly<Record<string, ConnectionState>>;
   metrics: IsoMetrics;
   paused: boolean;
   onPausedChange: (paused: boolean) => void;
+  /** The running discrete-part simulation, if the scene has one. */
+  simulation?: SimWorld | null;
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="viewer-panel">
@@ -78,6 +117,12 @@ export function ViewerPanel({
         })}
       </ul>
       <Separator className="my-4" />
+      {simulation ? (
+        <>
+          <SimulationControls world={simulation} />
+          <Separator className="my-4" />
+        </>
+      ) : null}
       <h2 className="px-4 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         Live values{paused ? <span className="ml-2 normal-case text-amber-600">(paused)</span> : null}
       </h2>

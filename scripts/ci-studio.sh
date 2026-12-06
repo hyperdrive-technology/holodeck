@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # The studio job's gate (.github/workflows/ci.yml `studio`): Holodeck Studio (apps/studio) and the
-# MCP server (packages/mcp), which both consume the BUILT editor-2.5d-react and provider/library
-# packages (file: deps, copied at install time, so they are built before the consumers install).
+# MCP server (packages/mcp), which both consume the BUILT editor-2.5d-react, provider/library and
+# discrete packages (file: deps, copied at install time, so they are built before the consumers
+# install).
 #
 #   deps       install + build each package in DEPS (scripts/ci-package.sh <dep> --only install,build)
+#   discrete   build physics (install + build), then library-discrete's full package gate. After
+#              deps: library-discrete renders through the BUILT editor (applyHolodeckStyle) and
+#              installs @holodeck/physics as a file: dep. Run with HOLODECK_SKIP_RENDER_TESTS=1
+#              (CI does); physics' own full gate is in the small-packages job.
 #   install    apps/studio: pnpm install --frozen-lockfile
 #   typecheck  apps/studio: pnpm type-check
 #   test       apps/studio: vitest (fake-indexeddb)
@@ -23,8 +28,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEPS=(editor-2.5d-react provider-http provider-aws library-cloud)
-phases=(deps install typecheck test build mcp e2e)
+DEPS=(editor-2.5d-react provider-http provider-aws library-cloud library-process)
+phases=(deps discrete install typecheck test build mcp e2e)
 
 case "${1:-}" in
   '') selected=("${phases[@]}") ;;
@@ -55,6 +60,10 @@ phase() {
 run_phase() {
   case "$1" in
     deps) for dep in "${DEPS[@]}"; do "$root/scripts/ci-package.sh" "$dep" --only install,build; done ;;
+    discrete)
+      "$root/scripts/ci-package.sh" physics --only install,build
+      "$root/scripts/ci-package.sh" library-discrete
+      ;;
     install) phase install pnpm install --frozen-lockfile ;;
     typecheck) phase 'type check' pnpm type-check ;;
     test) phase 'unit tests' pnpm exec vitest run ;;

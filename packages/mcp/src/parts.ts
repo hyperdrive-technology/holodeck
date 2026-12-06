@@ -7,6 +7,7 @@
 
 import { HOLODECK_KINDS, type HolodeckHost } from '@holodeck/sdk';
 import type { IsoPartDefinition, IsoPartParamSpec } from '@holodeck/editor-2.5d-react';
+import { PHYSICS_PART_KIND, PHYSICS_PROVIDER_ID, type PhysicsPartDefinition } from '@holodeck/physics';
 import { ToolError } from './errors';
 import { libraryItems, matchesQuery, type LibraryItem } from './studio';
 
@@ -36,6 +37,17 @@ export interface PartDetail extends PartSummary {
   /** What a new placement starts with (beyond params' own defaults). */
   defaults?: Record<string, unknown>;
   hasModel: boolean;
+  /**
+   * The part simulates (a `holodeck.physics.part` with its id, docs/DISCRETE_SIM.md):
+   * `inputs` are params read live (bind them to drive it), `outputs` are published by the
+   * `holodeck.physics` provider as `<placementId>.<output>` (bind other parts or labels to them).
+   */
+  simulation?: {
+    provider: string;
+    inputs: string[];
+    outputs: Record<string, { type: string; label: string; unit?: string }>;
+    source: string;
+  };
 }
 
 export type ParamSummary = Pick<IsoPartParamSpec, 'type' | 'label' | 'default'> &
@@ -120,5 +132,16 @@ export function partDetail(host: HolodeckHost, id: string): PartDetail {
   if (def.hint !== undefined) detail.hint = def.hint;
   if (def.draw) detail.draw = def.draw;
   if (def.defaults && Object.keys(def.defaults).length) detail.defaults = plain(def.defaults) as Record<string, unknown>;
+  const physics = host.registry.hasKind(PHYSICS_PART_KIND) ? host.registry.get<PhysicsPartDefinition>(PHYSICS_PART_KIND, id) : undefined;
+  if (physics) {
+    detail.simulation = {
+      provider: PHYSICS_PROVIDER_ID,
+      inputs: [...(physics.inputs ?? [])],
+      outputs: Object.fromEntries(
+        Object.entries(physics.outputs ?? {}).map(([name, o]) => [name, { type: o.type, label: o.label, ...(o.unit ? { unit: o.unit } : {}) }]),
+      ),
+      source: '<placementId>.<output>',
+    };
+  }
   return detail;
 }

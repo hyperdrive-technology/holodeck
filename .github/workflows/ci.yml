@@ -113,7 +113,7 @@ jobs:
         with:
           version: 12.16.1
 
-      # Node 26.13.0 (repo .node-version; every engines field is >=26.13.0).
+      # Node 26.14.0 (repo .node-version; every engines field is >=26.14.0).
       - uses: actions/setup-node@v4
         if: steps.scope.outputs.run == 'true'
         with:
@@ -169,7 +169,7 @@ jobs:
           path: holodeck/packages/editor-2.5d-react/artifacts/
           if-no-files-found: ignore
 
-  # The five packages that are not required checks and take about a minute each, plus
+  # The six packages that are not required checks and take about a minute each, plus
   # the node:test suites of the repo scripts, in ONE sandbox (was six): one checkout,
   # one SDK build, one pnpm store restore. Each package is still scoped on its own and
   # every package runs even after another fails, so one red package does not hide
@@ -178,13 +178,18 @@ jobs:
   #     blender-drift.yml, holodeck#136). assets-aws: sanitised SVG icons, vendored
   #     archetype models, provider-aws part hints; no network. provider-aws: the real
   #     AWS SDK against an in-process fake backend; no credentials, no network.
+  #   library-process: shipped process GLBs and their node contract checked without
+  #     Blender (the rebuild is blender-drift.yml); its tests also read
+  #     blender/parts/process (catalogue guard) and docs/assets/process-catalog.md.
+  #   physics: the Rapier SimWorld (Node, WASM inlined); deterministic headless runs,
+  #     no browser (docs/DISCRETE_SIM.md).
   small-packages:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci')
-    name: flow-runtime, provider-http, library-cloud, provider-aws, assets-aws, scripts
+    name: flow-runtime, provider-http, library-cloud, library-process, provider-aws, assets-aws, physics, scripts
     runs-on: boat
     timeout-minutes: 30
     env:
-      PACKAGES: flow-runtime provider-http library-cloud provider-aws assets-aws
+      PACKAGES: flow-runtime provider-http library-cloud library-process provider-aws assets-aws physics
       # None of these packages has render tests.
       HOLODECK_SKIP_RENDER_TESTS: '1'
     steps:
@@ -211,7 +216,7 @@ jobs:
           echo "Using holodeck-sdk ref: $ref"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      # All five packages run, or none (hidden test-time links between them; see
+      # All seven packages run, or none (hidden test-time links between them; see
       # JOBS['small-packages'] in scripts/ci-scope.mjs). Shared inputs and unowned root
       # files select them too.
       - name: Does this change touch the small packages?
@@ -255,8 +260,10 @@ jobs:
             holodeck/packages/flow-runtime/pnpm-lock.yaml
             holodeck/packages/provider-http/pnpm-lock.yaml
             holodeck/packages/library-cloud/pnpm-lock.yaml
+            holodeck/packages/library-process/pnpm-lock.yaml
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/assets-aws/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
 
       # Repo-level scripts (smoke-dist, vite-consumer-check helpers, ci-scope):
       # node:test, no install. Any change under scripts/ selects every package, so
@@ -334,6 +341,7 @@ jobs:
       # The studio consumes editor-2.5d-react and the provider/library packages (file:
       # deps), so a change to any of them, or to the studio, runs it (JOBS.studio in
       # scripts/ci-scope.mjs).
+      # blender/: the MCP Blender tests copy holodeck_bpy.py and the top-level part scripts (holodeck#287).
       - name: Does this change touch the studio, the MCP server or a package they consume?
         id: scope
         env:
@@ -369,6 +377,9 @@ jobs:
             holodeck/packages/provider-http/pnpm-lock.yaml
             holodeck/packages/provider-aws/pnpm-lock.yaml
             holodeck/packages/library-cloud/pnpm-lock.yaml
+            holodeck/packages/library-process/pnpm-lock.yaml
+            holodeck/packages/physics/pnpm-lock.yaml
+            holodeck/packages/library-discrete/pnpm-lock.yaml
             holodeck/apps/studio/pnpm-lock.yaml
             holodeck/packages/mcp/pnpm-lock.yaml
 
@@ -380,12 +391,24 @@ jobs:
           pnpm build
 
       # Every command below is a phase of scripts/ci-studio.sh, which scripts/dev-check.sh
-      # runs locally too. deps = install + build of the four packages the studio and the
-      # MCP server install as file: deps (copied at install time, so built first).
-      - name: Build editor-2.5d-react, provider-http, provider-aws and library-cloud
+      # runs locally too. deps = install + build of the packages the studio and the MCP
+      # server install as file: deps (copied at install time, so built first).
+      - name: Build editor-2.5d-react, provider-http, provider-aws, library-cloud and library-process
         if: steps.scope.outputs.run == 'true'
         working-directory: holodeck
         run: scripts/ci-studio.sh --only deps
+
+      # Discrete parts (docs/DISCRETE_SIM.md): library-discrete renders through the BUILT
+      # editor (applyHolodeckStyle) and depends on @holodeck/physics (file: dep, copied at
+      # install), so it is checked here, after the editor build, with physics built first.
+      # physics' own full gate runs in small-packages. The studio and the MCP server install
+      # both built packages, so this runs before the studio install.
+      - name: library-discrete (with physics built)
+        if: steps.scope.outputs.run == 'true'
+        working-directory: holodeck
+        env:
+          HOLODECK_SKIP_RENDER_TESTS: '1'
+        run: scripts/ci-studio.sh --only discrete
 
       # Install, type check, unit tests (vitest + fake-indexeddb), production build.
       - name: Studio install, type check, unit tests, build
@@ -403,8 +426,8 @@ jobs:
       # Install, type check, unit tests (InMemoryTransport clients), build, smoke-dist.
       # After the studio build and the Chrome step: scene_render's tests drive the real
       # apps/studio/dist in HOLODECK_CHROMIUM with SwiftShader WebGPU (a missing adapter
-      # fails on CI instead of skipping, as in the studio's webgpu e2e). This used to run
-      # twice (also before the studio build, render tests skipped); once covers both.
+      # fails on CI instead of skipping, as in the studio's webgpu e2e), and the playground
+      # bridge e2e runs that build under `vite preview`. Runs once (holodeck#272).
       - name: MCP server (packages/mcp)
         if: steps.scope.outputs.run == 'true'
         working-directory: holodeck

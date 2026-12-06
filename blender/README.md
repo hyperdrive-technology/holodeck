@@ -23,6 +23,15 @@ From `packages/library-cloud`, run `pnpm parts:build` for its GLBs or
 `pnpm parts:preview` for GLBs plus `/tmp/a1-previews/<archetype>.png`. See the
 [cloud library README](../packages/library-cloud/README.md) for its catalogue and tests.
 
+Process parts live in `parts/process/` (shared vocabulary in `_common.py`; any
+`_*.py` is a helper module, never a part) and belong to
+`@holodeck/library-process`. From `packages/library-process`, run
+`pnpm parts:build` or `pnpm parts:preview`. Each part also needs an entry in
+that package's `src/models.json` and `src/parts.json`; see its
+[README](../packages/library-process/README.md) and the
+[process catalogue](../docs/assets/process-catalog.md). Agent skills for adding, verifying
+and batching process parts: [`packages/library-process/skills/`](../packages/library-process/skills/).
+
 Blender is found via `$BLENDER`, then `/Applications/Blender.app/Contents/MacOS/Blender`,
 then `blender` on `PATH`. Tested with Blender 5.2.2 LTS. To render a preview
 (Workbench, orthographic iso camera, not exported), run:
@@ -51,6 +60,11 @@ material outside `hd.*`. Note that GLTFLoader removes `.` from node names
 `findPorts` and `findAnimNodes` read it.
 
 ## Adding a part
+
+Agents can do the steps below through the Holodeck MCP server
+(`blender_build_part`, `part_validate`, `blender_preview`, `part_install`;
+tier `exec` plus `HOLODECK_MCP_ALLOW_BLENDER=1`). See
+[`docs/MCP.md`](../docs/MCP.md#blender-parts-phase-1).
 
 1. Create `parts/<part>.py`. Copy the header of `parts/valve.py`, which adds the
    `sys.path` entry and imports `holodeck_bpy as hd`, then define `build()` and

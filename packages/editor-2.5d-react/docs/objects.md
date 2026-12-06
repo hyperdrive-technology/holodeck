@@ -61,6 +61,61 @@ A part definition needs no React `component`. Without one it renders through `Da
   bounding-box top, 60% of the short side.
 - `floor: true` makes a pack part a floor annotation (never a routing obstacle); `extent(placement)`
   tells fit-to-view about anything beyond the footprint.
+- `origin: 'pipe-axis'`: the GLB is authored with its origin on the pipe axis (inline valves,
+  strainers, inline meters) and is drawn at `pipeWorldY()` for the current pipe radius, like the
+  code valve. Absent or `'floor'` = origin on the floor (Y = 0). `GlbPart` honours it too.
+- `animNodes[param]` binds a GLB `anim.*` node to an animator; its optional `settings` are the part's
+  own animator settings (over the animator's defaults, under `placement.animation[param].settings`,
+  and only while that animator is the one in use). Built-in animators: `spin` (with `enableParam`,
+  e.g. a motor shaft that turns from `speed` only while `running`), `fill`, `bob`, `visible`,
+  `pulse`, `travel` (linear stroke, e.g. a control-valve stem; with `cycleHz` it reciprocates, e.g. a
+  metering-pump plunger, and it also takes `enableParam`) and `turn` (angle between `fromDeg`
+  and `toDeg`, e.g. a quarter-turn lever or a gauge needle). Animators receive every resolved param
+  as `ctx.params`.
+- `alarmParam`: a declared boolean param that turns `hd.accent` into the theme's `colors.alarm`
+  while true (a faulted motor band, a cabinet beacon). Then `stateColors`
+  (`[{ param, color }]`, declared booleans; the first true one wins: an energised solenoid coil, a
+  running drive). Both beat `params.color`, which beats the placement colour, which beats
+  `colors.accent` (`partAccent` / `stateAccent`, src/registry/part-pose.ts).
+- `heightParam`: a declared number param that lifts the model by that many world units above its
+  `origin`, per placement (mounted instruments on the floor, a pipe top or a nozzle).
+
+## Nozzles (pipe connection points)
+
+Where pipes connect to a part, in 3D, with a size (`src/registry/nozzles.ts`, exported from
+`@holodeck/editor-2.5d-react/contracts`). Data-only, so JSON part packages declare them:
+
+```json
+"nozzles": {
+  "suction":   { "at": [-0.5, 0.32, 0], "facing": "-x", "size": "DN80", "role": "inlet", "label": "Suction" },
+  "discharge": { "at": [0.1, 0.9, 0],   "facing": "+y", "size": "DN50", "role": "outlet" }
+}
+```
+
+- `at`: the mating-face centre in the **model frame**: the GLB's own coordinates (three.js units,
+  Y up), origin on the floor at the footprint centre, or on the pipe axis for `origin: 'pipe-axis'`.
+  For a Blender part it is exactly the `port.<id>` empty.
+- `facing`: the axis the face points along, outward: `+x`, `-x`, `+y`, `-y`, `+z`, `-z`.
+- `size`: a nominal pipe size from `PIPE_SIZES` (`DN15` ... `DN150`). DN50 is the pipe the editor has
+  always drawn (radius 0.2); rendered radii are stylised for the iso view, not to scale. A pipe of a
+  size rests on the floor gap, so its axis is `pipeAxisY(size)` (0.32 for DN50).
+- Optional: `mouth` (`rect` for a duct face), `end` (`flange`, `weld`, `thread`, `clamp`), `role`
+  (`inlet`, `outlet`, `process`, `drain`, `vent`, `instrument`), `label`.
+- Ids are the names stored in `attach.port` / `link.port`: letters, digits, `_`, `-`.
+- `nozzlesOf(placement)`: per-placement nozzles for parametric parts (a vessel whose nozzles move with
+  its radius); it wins over `nozzles`, and an invalid result falls back to them.
+
+**Grid ports are the floor router's view of nozzles.** A horizontal nozzle at its size's pipe height
+on a grid line implies a port (`gridPortOfNozzle`): the grid node at or behind the face, heading the
+way it faces. A part may still declare `ports` (and parts without nozzles keep working: `partNozzles`
+exposes their ports as DN50 nozzles at pipe height), but where a port and a nozzle share an id they
+must agree, or the definition is rejected (`portNozzleConflicts`). Inline parts keep their
+coincident centre ports.
+
+**One resolver.** `nozzleWorld(def, placement, id, nozzle, params)` puts a face in the world with the
+same transform `GlbPart` applies to the model (cell centre, `origin` / `heightParam` lift, `scale`,
+yaw). It is the function snapping, routing and pipe drawing are moving onto (connections plan,
+phase 2); today they still use grid ports and their own height rules.
 
 ## Connectors
 

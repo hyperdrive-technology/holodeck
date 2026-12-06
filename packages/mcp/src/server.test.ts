@@ -16,7 +16,7 @@ type Obj = { id: string; object: string; x: number; y: number; toX?: number; toY
 const objectsOf = async (path: string): Promise<Obj[]> => (await readDoc(path)).body.objects;
 
 /** A new empty document `a.holodeck.json`, opened. */
-async function newDoc(path = 'a.holodeck.json', template: 'empty' | 'starter' = 'empty') {
+async function newDoc(path = 'a.holodeck.json', template: 'empty' | 'starter' | 'packaging-line' = 'empty') {
   const r = await h.call('scene_new', { path, template });
   expect(r.isError, r.text).toBe(false);
   return r.data;
@@ -28,9 +28,20 @@ describe('tool surface', () => {
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual(
       [
+        'blender_build_part',
+        'blender_preview',
+        'blender_status',
         'holodeck_info',
+        'part_install',
+        'part_validate',
         'parts_get',
         'parts_list',
+        'playground_screenshot',
+        'playground_state',
+        'playground_status',
+        'provider_browse',
+        'provider_connect',
+        'provider_list',
         'scene_add_object',
         'scene_bind',
         'scene_connect',
@@ -54,6 +65,10 @@ describe('tool surface', () => {
     expect(byName.get('parts_list')?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get('scene_remove')?.annotations?.destructiveHint).toBe(true);
     expect(byName.get('scene_add_object')?.annotations?.readOnlyHint).toBe(false);
+    // Blender: every tool that runs it is exec; reading and checking are not.
+    for (const exec of ['blender_build_part', 'blender_preview', 'part_install']) expect(byName.get(exec)?.description, exec).toMatch(/\[tier: exec\]$/);
+    for (const read of ['blender_status', 'part_validate']) expect(byName.get(read)?.description, read).toMatch(/\[tier: read\]$/);
+    expect(byName.get('part_install')?.annotations?.destructiveHint).toBe(true);
   });
 
   it('holodeck_info reports the workspace, tier and installed packages', async () => {
@@ -61,8 +76,8 @@ describe('tool surface', () => {
     expect(r.data.tier).toBe('author');
     expect(r.data.root).toBeTypeOf('string');
     const packages = (r.data.packages as Array<{ id: string }>).map((p) => p.id);
-    expect(packages).toEqual(expect.arrayContaining(['holodeck.iso', 'holodeck.cloud', 'holodeck.sim', 'holodeck.http', 'holodeck.provider-aws']));
-    expect((r.data.providers as Array<{ id: string }>).map((p) => p.id)).toEqual(expect.arrayContaining(['holodeck.sim', 'holodeck.http', 'aws.cloudwatch']));
+    expect(packages).toEqual(expect.arrayContaining(['holodeck.iso', 'holodeck.cloud', 'holodeck.process', 'holodeck.discrete', 'holodeck.sim', 'holodeck.http', 'holodeck.provider-aws', 'holodeck.physics']));
+    expect((r.data.providers as Array<{ id: string }>).map((p) => p.id)).toEqual(expect.arrayContaining(['holodeck.sim', 'holodeck.http', 'aws.cloudwatch', 'holodeck.physics']));
   });
 
   it('rejects arguments outside the schema bounds before the handler runs', async () => {
@@ -121,6 +136,21 @@ describe('documents', () => {
     expect(JSON.parse(text).metadata.updated).toBe('2026-11-07T00:00:00.000Z');
     expect(h.context.current).toBe('screens/line.holodeck.json');
     expect((await h.call('scene_list')).data.documents).toEqual(['screens/line.holodeck.json']);
+  });
+
+  it('scene_new "packaging-line" writes the discrete sample: valid, with sim and physics connections, editable like any scene', async () => {
+    const data = await newDoc('line.holodeck.json', 'packaging-line');
+    expect(data.objectCount).toBeGreaterThan(10);
+    const text = await readFile(join(h.dir, 'line.holodeck.json'), 'utf8');
+    expect(parseDocumentText(text, await testHost()).ok).toBe(true);
+    const doc = JSON.parse(text);
+    expect(doc.connections.map((c: { provider: string }) => c.provider)).toEqual(['holodeck.sim', 'holodeck.physics']);
+    expect((await h.call('scene_validate')).isError).toBe(false);
+    // Lengthen the outfeed and rebind the stop to a slower wave: ordinary scene edits.
+    expect((await h.call('scene_update_params', { id: 'outfeed', params: { length: 5 } })).isError).toBe(false);
+    expect((await h.call('scene_bind', { id: 'stop1', param: 'raised', binding: { connection: 'sim', source: 'square:30' } })).isError).toBe(false);
+    const stop = (await objectsOf('line.holodeck.json')).find((o) => o.id === 'stop1')!;
+    expect(stop.bindings?.raised).toMatchObject({ connection: 'sim', source: 'square:30' });
   });
 
   it('scene_new refuses to replace a file unless overwrite is set', async () => {

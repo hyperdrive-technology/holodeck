@@ -19,7 +19,7 @@ The CLI is incomplete and excluded from CI: its build entry is missing, its lock
 
 ## Quick start
 
-Use **Node 26.13.0** (see [.node-version](.node-version)) and **pnpm 12.16.1**, matching CI (each package pins it in `packageManager`; pnpm 12 fails an install on dependency build scripts not approved in the package's `pnpm-workspace.yaml` `allowBuilds`). Packages install independently; the repository root is not a pnpm workspace. The aggregate check command is `scripts/dev-check.sh [fast|push|full]`, which runs CI's per-package gates for what your change touches (see [TESTING.md](TESTING.md)).
+Use **Node 26.14.0** (see [.node-version](.node-version)) and **pnpm 12.16.1**, matching CI (each package pins it in `packageManager`; pnpm 12 fails an install on dependency build scripts not approved in the package's `pnpm-workspace.yaml` `allowBuilds`). Packages install independently; the repository root is not a pnpm workspace. The aggregate check command is `scripts/dev-check.sh [fast|push|full]`, which runs CI's per-package gates for what your change touches (see [TESTING.md](TESTING.md)).
 
 Clone the SDK and Holodeck into sibling directories named `holodeck-sdk` and `holodeck`. The React packages use `file:../../../holodeck-sdk/ts`; build the SDK before installing a package because pnpm copies its built files at install time.
 

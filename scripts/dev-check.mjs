@@ -38,7 +38,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { decide, INERT_PATHS, JOBS, SHARED_PATHS } from './ci-scope.mjs';
+import { decide, INERT_PATHS, isEntryPoint, JOBS, SHARED_PATHS } from './ci-scope.mjs';
 
 export const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const MODES = ['fast', 'push', 'full'];
@@ -50,7 +50,10 @@ const SDK_DIR = '../holodeck-sdk/ts';
  * Every local target and the CI job that covers it (JOBS in scripts/ci-scope.mjs).
  * kind: package = packages/<name> gated by scripts/ci-package.sh; studio = apps/studio gated
  * by scripts/ci-studio.sh; scripts = the repo scripts' node:test suites; blender = the rebuild
- * check from blender-drift.yml. The small-packages list must equal ci.yml's PACKAGES (pinned).
+ * check from blender-drift.yml; discrete = packages/library-discrete, whose push/full gate is the
+ * studio's `discrete` phase (it needs the built editor and physics, and the studio and the MCP
+ * server install it), so it is its own target only in `fast`. The small-packages list must equal
+ * ci.yml's PACKAGES (pinned).
  */
 export const TARGETS = {
   'editor-2.5d-react': { kind: 'package', job: 'editor-2.5d-react' },
@@ -59,9 +62,12 @@ export const TARGETS = {
   'flow-runtime': { kind: 'package', job: 'small-packages' },
   'provider-http': { kind: 'package', job: 'small-packages' },
   'library-cloud': { kind: 'package', job: 'small-packages' },
+  'library-process': { kind: 'package', job: 'small-packages' },
   'provider-aws': { kind: 'package', job: 'small-packages' },
   'assets-aws': { kind: 'package', job: 'small-packages' },
+  physics: { kind: 'package', job: 'small-packages' },
   scripts: { kind: 'scripts', job: 'small-packages' },
+  'library-discrete': { kind: 'discrete', job: 'studio' },
   studio: { kind: 'studio', job: 'studio' },
   mcp: { kind: 'package', job: 'studio' },
   blender: { kind: 'blender', job: 'blender-drift' },
@@ -70,9 +76,10 @@ export const TARGETS = {
 /** The scripts suites, exactly as ci.yml's small-packages job runs them (pinned). */
 export const SCRIPTS_TEST = 'node --test "scripts/**/*.test.mjs"';
 
-/** blender-drift.yml's two rebuild checks: [package, command] (pinned against the workflow). */
+/** blender-drift.yml's rebuild checks: [package, command] (pinned against the workflow). */
 export const BLENDER_CHECKS = [
   ['library-cloud', 'pnpm exec vitest run src/cloud-glb.test.ts'],
+  ['library-process', 'pnpm exec vitest run src/process-glb.test.ts'],
   ['editor-2.5d-react', 'pnpm exec vitest run src/models/valve-glb.test.ts'],
 ];
 
@@ -126,7 +133,7 @@ export function classify(file) {
   if (/^\.githooks\//.test(file)) return { kind: 'target', target: 'scripts', why: 'git hooks' };
   if (/^scripts\//.test(file)) return { kind: 'target', target: 'scripts', why: 'repo script' };
   const pkg = file.match(/^packages\/([^/]+)\//)?.[1];
-  if (pkg && TARGETS[pkg]?.kind === 'package') return { kind: 'target', target: pkg, why: `packages/${pkg}` };
+  if (pkg && ['package', 'discrete'].includes(TARGETS[pkg]?.kind)) return { kind: 'target', target: pkg, why: `packages/${pkg}` };
   if (/^apps\/studio\//.test(file)) return { kind: 'target', target: 'studio', why: 'apps/studio' };
   if (matches(INERT_PATHS, file)) return { kind: 'inert', why: 'inert (docs, Markdown, licence, repo metadata)' };
   // blender/, examples/, packages without a gate (cli), new top-level dirs, shared CI inputs:
@@ -212,7 +219,7 @@ export function plan({ mode, e2e = false, changed, phases, studio, chromium = nu
 
   for (const [target, why] of selected) {
     const { kind } = TARGETS[target];
-    const dir = kind === 'package' ? `packages/${target}` : kind === 'studio' ? 'apps/studio' : '.';
+    const dir = kind === 'package' || kind === 'discrete' ? `packages/${target}` : kind === 'studio' ? 'apps/studio' : '.';
     const fast = fastTargets.get(target);
 
     if (kind === 'scripts') {
@@ -233,6 +240,10 @@ export function plan({ mode, e2e = false, changed, phases, studio, chromium = nu
       })));
       continue;
     }
+
+    // push/full: library-discrete's gate is the studio:discrete step (selected with the studio:
+    // both are CI job `studio`), after the editor and physics builds it consumes.
+    if (kind === 'discrete' && effective !== 'fast') continue;
 
     if (effective === 'fast') {
       // Type check + the tests related to the changed files (vitest follows imports; a changed
@@ -269,12 +280,22 @@ export function plan({ mode, e2e = false, changed, phases, studio, chromium = nu
 
     // studio: its file: deps must be built (and not rebuilt underneath it) before it installs.
     // full builds them in their own <pkg>:build steps; push builds them in one studio:deps step.
-    //   studio:check  install, type check, unit tests (+ the production build in full)
-    //   studio:e2e    Playwright over the production build (--e2e, browser)
+    //   studio:discrete  physics build + library-discrete's package gate (render tests skipped,
+    //                    as on CI); the studio and the MCP server install both built packages
+    //   studio:check     install, type check, unit tests (+ the production build in full)
+    //   studio:e2e       Playwright over the production build (--e2e, browser)
     const list = [];
     let depNeeds = [];
     if (effective === 'full') depNeeds = studio.deps.map((d) => `${d}:build`);
     else list.push({ name: 'studio:deps', target, cwd: '.', command: 'scripts/ci-studio.sh --only deps', locks: studio.deps.map((d) => `packages/${d}`), why });
+    if (studio.phases.includes('discrete')) {
+      list.push({
+        name: 'studio:discrete', target, cwd: '.', command: 'scripts/ci-studio.sh --only discrete',
+        env: { ...baseEnv, HOLODECK_SKIP_RENDER_TESTS: '1' },
+        needs: effective === 'full' ? [...depNeeds, 'physics:build'] : [],
+        locks: ['packages/physics', 'packages/library-discrete'], why,
+      });
+    }
     const check = studio.phases.filter((p) => ['install', 'typecheck', 'test'].includes(p) || (p === 'build' && effective === 'full'));
     list.push({ name: 'studio:check', target, cwd: '.', command: `scripts/ci-studio.sh --only ${check.join(',')}`, needs: depNeeds, locks: ['apps/studio'], why });
     if (e2e && effective !== 'full') notes.push('--e2e needs the production build: use it with full');
@@ -283,12 +304,12 @@ export function plan({ mode, e2e = false, changed, phases, studio, chromium = nu
     chain(list);
   }
 
-  // mcp installs the four built packages (and its render test reads apps/studio/dist), so its
+  // mcp installs the built packages (and its render test reads apps/studio/dist), so its
   // steps wait for whatever this run builds of them; mcp's chain head gets the extra needs.
   const names = new Set(steps.map((s) => s.name));
   const mcpHead = steps.find((s) => s.target === 'mcp');
   if (mcpHead && effective !== 'fast') {
-    const before = [...studio.deps.map((d) => `${d}:build`), 'studio:deps', 'studio:check'].filter((n) => names.has(n));
+    const before = [...studio.deps.map((d) => `${d}:build`), 'studio:deps', 'studio:discrete', 'studio:check'].filter((n) => names.has(n));
     mcpHead.needs = [...mcpHead.needs, ...before];
   }
   return { mode: effective, requested: mode, reasons, notes, nothingChanged, steps };
@@ -529,6 +550,8 @@ async function main() {
   return pass ? 0 : 1;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// isEntryPoint canonicalises both paths: a raw compare skipped main() (exit 0, nothing checked)
+// when dev-check ran through a symlinked path (wormhole#28 GPT review; ci-scope.mjs).
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   process.exitCode = await main();
 }

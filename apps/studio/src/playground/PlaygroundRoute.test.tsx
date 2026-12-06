@@ -24,7 +24,10 @@ import { createStudioHost, hostDocumentProblems } from '../host/studio-host';
 import { createStudioRouter } from '../router';
 import { StudioProvider } from '../studio-context';
 import { playgroundStarter } from './playground-state';
+import { createProcessLineDocument } from '../samples/process-line';
+import { createPackagingLineDocument } from '../samples/packaging-line';
 import { createPlaygroundDocument, PLAYGROUND_DOCUMENT_ID } from './starter';
+import { setPlaygroundViewMode, VIEW_MODE_KEY } from './view-mode-pref';
 
 const editor = vi.hoisted(() => ({
   mounts: 0,
@@ -207,6 +210,27 @@ describe('/playground', () => {
     await waitFor(async () => expect((await stored())?.body.objects.some((o) => o.id === 'tank-1')).toBe(true));
   });
 
+  it('the Iso | 2D | 3D toggle drives the canvas in both tabs, is remembered per browser and never touches the document', async () => {
+    window.localStorage.removeItem(VIEW_MODE_KEY);
+    setPlaygroundViewMode('iso');
+    await openPlayground();
+    const before = JSON.stringify(await stored());
+    expect(editor.props?.viewMode).toBe('iso');
+    expect(screen.getByTestId('playground-view-iso').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('playground-view-3d'));
+    await waitFor(() => expect(editor.props?.viewMode).toBe('3d'));
+    expect(screen.getByTestId('playground-view-3d').getAttribute('aria-pressed')).toBe('true');
+    expect(window.localStorage.getItem(VIEW_MODE_KEY)).toBe('3d');
+    // A switch from the canvas (shortcut 1 / 2 / 3) reports back through onViewModeChange.
+    act(() => editor.props?.onViewModeChange?.('2d'));
+    expect(screen.getByTestId('playground-view-2d').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /Viewer/ }));
+    expect(screen.getByTestId('playground-view-mode').getAttribute('data-view-mode')).toBe('2d');
+    expect(editor.props?.viewMode).toBe('2d');
+    expect(JSON.stringify(await stored())).toBe(before);
+    setPlaygroundViewMode('iso');
+  });
+
   it('arrow keys move between tabs', async () => {
     const { router } = await openPlayground();
     fireEvent.keyDown(screen.getByRole('tab', { name: /Edit/ }), { key: 'ArrowRight' });
@@ -248,6 +272,54 @@ describe('/playground', () => {
     expect(editor.props?.selectedId).toBeNull();
     expect(editor.props?.camera).toBeUndefined();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-editor-epoch', '1');
+  });
+
+  it('the Reset dialog loads the process-parts sample into the playground document', async () => {
+    await openPlayground();
+    act(() => editor.props!.onSelect!('feed-tank'));
+    fireEvent.click(screen.getByRole('button', { name: /Reset/ }));
+    const dialog = await screen.findByTestId('reset-dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load the process-parts sample' }));
+    await waitFor(async () => expect((await stored())?.body.objects).toEqual(createProcessLineDocument('x').body.objects));
+    const saved = (await stored())!;
+    expect(saved.id).toBe(PLAYGROUND_DOCUMENT_ID);
+    expect(saved.connections).toEqual(createProcessLineDocument('x').connections);
+    expect(saved.requires?.['holodeck.process']).toBeDefined();
+    expect(hostDocumentProblems(host, saved)).toEqual([]);
+    // A fresh editor on the sample, as for Reset.
+    expect(editor.mounts).toBe(2);
+    expect(editor.props?.selectedId).toBeNull();
+    expect(editor.props?.scene.objects.some((o) => o.object === 'process:valve-control')).toBe(true);
+  });
+
+  it('the Reset dialog loads the packaging-line sample; its Viewer runs the simulation with Run / Step / Reset', async () => {
+    const { router } = await openPlayground();
+    fireEvent.click(screen.getByRole('button', { name: /Reset/ }));
+    const dialog = await screen.findByTestId('reset-dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load the packaging-line sample' }));
+    await waitFor(async () => expect((await stored())?.body.objects).toEqual(createPackagingLineDocument('x').body.objects));
+    expect(hostDocumentProblems(host, (await stored())!)).toEqual([]);
+    // Edit tab: the layout only, no simulation.
+    expect(editor.props?.sceneChildren ?? null).toBeNull();
+    expect(screen.queryByTestId('viewer-simulation')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Viewer/ }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'viewer' }));
+    // Rapier loads (WASM, inlined) and the world is built from the scene's discrete parts.
+    const controls = await screen.findByTestId('viewer-simulation', {}, { timeout: 10_000 });
+    expect(editor.props?.sceneChildren).toBeTruthy();
+    // The parts' own outputs reach the canvas (merged into its metrics).
+    await waitFor(() => expect(editor.props?.metrics?.pe1).toMatchObject({ blocked: expect.any(Boolean), count: expect.any(Number) }));
+    expect(controls).toHaveAttribute('data-sim-paused', 'false');
+    fireEvent.click(screen.getByTestId('sim-step'));
+    await waitFor(() => expect(controls).toHaveAttribute('data-sim-paused', 'true'));
+    // The spawner drops its first carton on the first tick: the physics provider publishes it.
+    await waitFor(() => expect(editor.props?.metrics?.spawner?.count).toBe(1));
+    fireEvent.click(screen.getByTestId('sim-run'));
+    await waitFor(() => expect(controls).toHaveAttribute('data-sim-paused', 'false'));
+    fireEvent.click(screen.getByTestId('sim-reset'));
+    // Leaving the Viewer stops the simulation.
+    fireEvent.click(screen.getByRole('tab', { name: /Edit/ }));
+    await waitFor(() => expect(editor.props?.sceneChildren ?? null).toBeNull());
   });
 
   it('Reset can be cancelled', async () => {

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "holodeck.package.v1",
+  "id": "holodeck.discrete",
+  "name": "Discrete parts",
+  "description": "Conveyors (belt, roller), box spawner and despawner, photo-eye and blade stop for discrete-handling scenes, with Rapier physics through @holodeck/physics: cartons ride the belts, queue at stops and break beams. Plus a six-axis robot, a gantry and a fork AGV (models from the Open Industry Project, MIT) with their joints as params.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "contributes": [
+    "holodeck.iso.part",
+    "holodeck.iso.animator",
+    "holodeck.physics.part"
+  ],
+  "engines": {
+    "holodeck.iso": "^1.0",
+    "holodeck.physics": "^1.0"
+  },
+  "entry": "dist/holodeck-package.js",
+  "assets": "assets",
+  "homepage": "https://github.com/hyperdrive-technology/holodeck/tree/main/packages/library-discrete#readme",
+  "repository": "github:hyperdrive-technology/holodeck",
+  "keywords": [
+    "discrete",
+    "conveyor",
+    "packaging",
+    "physics",
+    "sensor",
+    "library",
+    "robot",
+    "gantry",
+    "agv"
+  ]
+}

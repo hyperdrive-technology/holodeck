@@ -40,6 +40,8 @@ port dropped next to a free pipe end snaps onto it. Pipe ends record what they c
   chrome="canvas"                      // or { palette: false, inspector: false, ... }
   camera={storedCamera}                // { zoom, target, yaw?, topDown? }: opens there, no fit
   onCameraChange={saveCamera}          // user zoom / pan / rotate / fit, debounced
+  viewMode={pref}                      // 'iso' | '2d' | '3d' (a per-user preference, not in the document)
+  onViewModeChange={setPref}           // bottom bar toggle, shortcuts 1 / 2 / 3 / X
   placing={armedPartId}                // arm the place tool from a host library
   onPlacingChange={setArmedPartId}
   onPlaced={(placement) => {}}
@@ -48,6 +50,26 @@ port dropped next to a free pipe end snaps onto it. Pipe ends record what they c
   editorRef={handle}                   // handle.current.dispatch({ type: 'align', edge: 'min-x' })
 />;
 ```
+
+### View modes: Iso | 2D | 3D
+
+`iso` and `2d` are the orthographic camera (90-degree yaw snaps; the pose decides which).
+`3d` is a perspective free camera around the same look-at point: drag empty canvas to orbit,
+right-drag (or Shift+drag where nothing claims the press) or two-finger scroll to pan, wheel /
+pinch to dolly towards the cursor. Elevation stays between 5 and 89 degrees (never below the
+floor); `zoom` keeps meaning "px per world unit at the look-at point", so the zoom readout,
+fit and the stored camera keep working, and in 3D it may go up to `MAX_ZOOM_3D`. Switching
+animates a dolly zoom from a near-orthographic field of view, so iso -> 3D starts on the same
+picture; leaving 3D snaps to the nearest iso / 2D yaw (instant with `prefers-reduced-motion`).
+Selection, drag-to-move and the resize handles raycast with whichever camera is active, and
+`exportImage` tiles the perspective camera the same way (`setViewOffset`). Maths and the pointer
+mapping: `src/iso/view-mode.ts`; `IsoCanvas` takes the same `viewMode` / `onViewModeChange`
+plus `orbit` / `onOrbitChange`. Q / E (a 90-degree turn) and "reset view" animate in 3D: a host
+that changes `orbit` for such a jump bumps `orbitAnimationKey` in the same update (a drag does
+not, so it stays glued to the pointer). Fit in 3D solves the camera distance against every
+corner of the scene box (`fitPerspectiveView` in `src/editor/fit.ts`), so nothing clips. Floor
+text turns 180 degrees when the camera is on its far side, so labels read left-to-right from any
+direction (`assets/process/label-flip.ts`; the iso home view is unchanged).
 
 `stampPlacement(registry, partId, x, y, { objects })` returns exactly what the palette would
 place, for hosts that add parts themselves.
@@ -63,7 +85,7 @@ const csv = isoComponentsCsv(doc.body, host.registry);
 
 `exportImage` waits for the rendered signal (below) before drawing, hides selection and tool
 overlays, scales screen-space line widths with the picture, and runs one export at a time. Each
-tile is the same orthographic camera narrowed with `setViewOffset`, rendered into an off-screen
+tile is the same camera (orthographic, or perspective in 3D) narrowed with `setViewOffset`, rendered into an off-screen
 output render target (same colour conversion as the canvas) and read back; the screen is never
 resized. Limits: scale <= 8, 16384 px per side, 100 MP (`planExportTiles` throws
 `ExportSizeError`). `toCsv` / `csvCell` prefix text cells that start with `=`, `+`, `-`, `@`, tab

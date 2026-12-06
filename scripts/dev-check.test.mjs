@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -140,13 +140,31 @@ test('push: the CI jobs the diff selects (ci-scope JOBS), install + type check +
 test('push: a library-cloud change selects its readers: editor-2.5d-react, the small packages, the studio, mcp, Blender', () => {
   const p = mk({ mode: 'push', changed: ['packages/library-cloud/src/parts.json'] });
   const targets = [...new Set(p.steps.map((s) => s.target))].sort();
-  assert.deepEqual(targets, ['assets-aws', 'blender', 'editor-2.5d-react', 'flow-runtime', 'library-cloud', 'mcp', 'provider-aws', 'provider-http', 'scripts', 'studio']);
-  // The studio's file: deps are built once, in studio:deps, before the studio and mcp install.
+  assert.deepEqual(targets, ['assets-aws', 'blender', 'editor-2.5d-react', 'flow-runtime', 'library-cloud', 'library-process', 'mcp', 'physics', 'provider-aws', 'provider-http', 'scripts', 'studio']);
+  // The studio's file: deps are built once, in studio:deps, before the studio and mcp install;
+  // then physics + library-discrete (studio:discrete, CI's `library-discrete` step), which the
+  // studio and mcp also install built.
   const deps = p.steps.find((s) => s.name === 'studio:deps');
   assert.deepEqual(deps.locks.sort(), STUDIO.deps.map((d) => `packages/${d}`).sort());
-  assert.deepEqual(p.steps.find((s) => s.name === 'studio:check').needs, ['studio:deps']);
+  const discrete = p.steps.find((s) => s.name === 'studio:discrete');
+  assert.deepEqual(discrete.needs, ['studio:deps']);
+  assert.equal(discrete.command, 'scripts/ci-studio.sh --only discrete');
+  assert.equal(discrete.env.HOLODECK_SKIP_RENDER_TESTS, '1');
+  assert.deepEqual(discrete.locks, ['packages/physics', 'packages/library-discrete']);
+  assert.deepEqual(p.steps.find((s) => s.name === 'studio:check').needs, ['studio:discrete']);
   assert.equal(p.steps.find((s) => s.name === 'studio:check').command, 'scripts/ci-studio.sh --only install,typecheck,test');
-  assert.deepEqual(p.steps.find((s) => s.name === 'mcp:test').needs.sort(), ['studio:check', 'studio:deps']);
+  assert.deepEqual(p.steps.find((s) => s.name === 'mcp:test').needs.sort(), ['studio:check', 'studio:deps', 'studio:discrete']);
+});
+
+test('library-discrete: fast checks the package itself; push/full run it through studio:discrete', () => {
+  const fast = mk({ mode: 'fast', changed: ['packages/library-discrete/src/geometry.ts'] });
+  assert.deepEqual(names(fast), ['library-discrete:typecheck', 'library-discrete:related']);
+  assert.equal(fast.steps[0].cwd, 'packages/library-discrete');
+  const push = mk({ mode: 'push', changed: ['packages/library-discrete/src/geometry.ts'] });
+  assert.ok(names(push).includes('studio:discrete'));
+  assert.ok(!push.steps.some((s) => s.target === 'library-discrete'), 'no second library-discrete gate');
+  const full = mk({ mode: 'full', changed: [] });
+  assert.deepEqual(full.steps.find((s) => s.name === 'studio:discrete').needs, [...STUDIO.deps.map((d) => `${d}:build`), 'physics:build']);
 });
 
 test('push: render tests lock the browser; Blender checks run with HOLODECK_REQUIRE_BLENDER, only if installed', () => {
@@ -172,14 +190,15 @@ test('push without Chrome: render tests skip, and the run says so', () => {
 
 test('full: every target, builds before tests, every ci-package phase exactly once', () => {
   const p = mk({ mode: 'full', changed: ['README.md'] });
-  assert.deepEqual([...new Set(p.steps.map((s) => s.target))].sort(), Object.keys(TARGETS).sort());
+  // library-discrete runs as studio:discrete (target studio) outside fast.
+  assert.deepEqual([...new Set(p.steps.map((s) => s.target))].sort(), Object.keys(TARGETS).filter((t) => t !== 'library-discrete').sort());
   for (const [pkg, phases] of Object.entries(PHASES)) {
     const ran = p.steps.filter((s) => s.target === pkg).flatMap((s) => s.command.match(/--only (\S+)$/)[1].split(','));
     assert.deepEqual([...ran].sort(), [...phases].sort(), pkg);
     assert.equal(p.steps.filter((s) => s.target === pkg)[0].name, `${pkg}:build`, pkg);
   }
   // The studio waits for the builds of its deps only; mcp also for the studio build.
-  assert.deepEqual(p.steps.find((s) => s.name === 'studio:check').needs, STUDIO.deps.map((d) => `${d}:build`));
+  assert.deepEqual(p.steps.find((s) => s.name === 'studio:check').needs, [...STUDIO.deps.map((d) => `${d}:build`), 'studio:discrete']);
   assert.match(p.steps.find((s) => s.name === 'studio:check').command, /install,typecheck,test,build$/);
   assert.ok(p.steps.find((s) => s.name === 'mcp:build').needs.includes('studio:check'));
   assert.ok(!names(p).includes('studio:e2e'));
@@ -289,7 +308,7 @@ test('findChromium: HOLODECK_SKIP_RENDER_TESTS=1 means no browser, even with HOL
 
 test('every gated package directory is a target; packages/cli (not built anywhere) is the only exception', () => {
   const dirs = readdirSync(join(REPO_ROOT, 'packages')).filter((d) => !d.startsWith('.'));
-  const packages = Object.entries(TARGETS).filter(([, t]) => t.kind === 'package').map(([p]) => p);
+  const packages = Object.entries(TARGETS).filter(([, t]) => ['package', 'discrete'].includes(t.kind)).map(([p]) => p);
   assert.deepEqual(dirs.filter((d) => !packages.includes(d)), ['cli']);
 });
 
@@ -358,4 +377,22 @@ test('CLI: --list prints a plan and runs nothing; bad arguments exit 2', () => {
   assert.match(list.stdout, /editor-2\.5d-react:build +scripts\/ci-package\.sh editor-2\.5d-react --only install,typecheck,build/);
   const bad = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/dev-check.mjs'), '--nope'], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
+});
+
+test('CLI: runs when invoked through a symlinked path (it used to exit 0 without checking anything)', () => {
+  // macOS /tmp is a symlink to /private/tmp; Node loads the module by its real path while argv[1]
+  // keeps the symlink. Before the fix main() never ran: a bad argument and every real run exited
+  // 0 silently (same bug as wormhole#28 / holodeck-sdk#58).
+  const dir = mkdtempSync(join(tmpdir(), 'dev-check-link-'));
+  try {
+    const link = join(dir, 'scripts');
+    symlinkSync(join(REPO_ROOT, 'scripts'), link);
+    const bad = spawnSync(process.execPath, [join(link, 'dev-check.mjs'), '--nope'], { encoding: 'utf8' });
+    assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+    const list = spawnSync(join(link, 'dev-check.sh'), ['push', '--list', '--base', 'HEAD'], { encoding: 'utf8' });
+    assert.equal(list.status, 0, list.stderr);
+    assert.match(list.stdout, /^dev-check push/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -5,7 +5,7 @@
  * by a scene JSON file.
  */
 
-export { IsoCanvas, IsoCanvas as HolodeckEditor25D } from './iso/IsoCanvas';
+export { IsoCanvas, IsoCanvas as HolodeckEditor25D, VIEW_MODE_LABELS } from './iso/IsoCanvas';
 export type { IsoCanvasProps, IsoCanvasProps as HolodeckEditor25DProps } from './iso/IsoCanvas';
 export { PROCESS_SNAPSHOT, PROCESS_SNAPSHOT_METRICS, ProcessLineSketch, processMetrics } from './iso/ProcessLineSketch';
 export { ProcessEditor } from './editor/ProcessEditor';
@@ -47,6 +47,7 @@ export {
   Label,
   Mixer,
   Pipe,
+  Riser,
   Shaft,
   Tank,
   TankAgitator,
@@ -113,6 +114,25 @@ export {
   toggleTopDown,
 } from './iso/pose';
 export type { IsoPose } from './iso/pose';
+export {
+  dollyAtScreenPoint,
+  effectiveViewMode,
+  isViewMode,
+  ISO_ELEVATION,
+  MAX_ELEVATION,
+  MAX_ZOOM_3D,
+  MIN_ELEVATION,
+  ORBIT_FOV_DEG,
+  orbitDistance,
+  orbitFromPose,
+  resetOrbit,
+  poseFromOrbit,
+  pressGesture,
+  switchViewMode,
+  VIEW_MODES,
+  zoomForDistance,
+} from './iso/view-mode';
+export type { OrbitPose, PressGesture, ViewMode, ViewState } from './iso/view-mode';
 export { GRID_CELL_SIZE, gridToWorld, parseSceneFile, sceneBounds, worldToGrid } from './iso/scene';
 export type { IsoPlacement, IsoSceneFile, SceneFile, ScenePlacement } from './iso/scene';
 
@@ -122,8 +142,11 @@ export {
   BOB_ANIMATOR,
   BUILTIN_ISO_ANIMATORS,
   FILL_ANIMATOR,
+  fractionOf,
   PULSE_ANIMATOR,
   SPIN_ANIMATOR,
+  TRAVEL_ANIMATOR,
+  TURN_ANIMATOR,
   VISIBLE_ANIMATOR,
 } from './anim/animators';
 export { applyAnimations, planAnimations, useIsoAnimators } from './anim/use-iso-animators';
@@ -156,7 +179,11 @@ export {
   vesselWalls,
   DEFAULT_TANK_CUTOUT,
   ELBOW_BEND_PARAM,
+  planRisers,
+  riserAppearance,
+  vesselUndersideY,
 } from './routing';
+export type { PipeRiser, RiserKind, RiserOptions, RiserPipeEnd, RiserPlan } from './routing';
 export { resolvePipeRuns, pipeRunSpec, fittingInsideVessel } from './iso/pipe-runs';
 export { PIPE_RADIUS, pipeWorldY } from '../assets/process/pipe-math';
 export type { PipeRunSpec, ScenePipeRuns } from './iso/pipe-runs';

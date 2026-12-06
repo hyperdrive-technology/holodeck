@@ -594,7 +594,33 @@ describe.skipIf(!chromiumPath)('scene_render tool (fake studio build)', () => {
 
 const studioBuilt = existsSync(join(defaultStudioDist(), 'index.html'));
 
+// CI's studio job has both (after its build and Chrome steps): a missing one
+// there must fail, not skip the browser tests silently (holodeck#280).
+it.runIf(!!process.env.CI)('CI has a Chromium and the studio build for the browser tests', () => {
+  expect(chromiumPath, 'set HOLODECK_CHROMIUM (CI: the runner\'s Google Chrome)').not.toBeNull();
+  expect(studioBuilt, `build the studio first: no ${join(defaultStudioDist(), 'index.html')}`).toBe(true);
+});
+
 describe.skipIf(!chromiumPath || !studioBuilt)('scene_render against the real studio build', () => {
+  it('renders the packaging line with its simulated cartons (deterministic preroll)', async () => {
+    const h = await harness();
+    try {
+      await h.call('scene_new', { path: 'line.holodeck.json', template: 'packaging-line' });
+      const raw = await h.client.callTool({ name: 'scene_render', arguments: { width: 1000, height: 600 } }, undefined, { timeout: 170_000 });
+      const content = raw.content as Array<{ type: string; data?: string; text?: string }>;
+      if (raw.isError) {
+        expect(process.env.CI, content[0]?.text).toBeFalsy();
+        expect(JSON.stringify(raw.structuredContent)).toContain('"unsupported"');
+        return;
+      }
+      const png = Buffer.from(content[0]!.data!, 'base64');
+      expect(isUniform(png)).toBe(false);
+      if (process.env.HOLODECK_MCP_SHOTS) await writeFile(join(process.env.HOLODECK_MCP_SHOTS, 'scene-render-packaging-line.png'), png);
+    } finally {
+      await h.close();
+    }
+  }, 180_000);
+
   it('renders the playground starter, or says WebGPU is missing (never a blank image)', async () => {
     const h = await harness();
     try {
