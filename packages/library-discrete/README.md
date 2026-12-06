@@ -12,6 +12,22 @@ Discrete-handling parts for the 2.5D editor (`holodeck.iso`), simulated with
 | `discrete:photo-eye` | — | `blocked`, `count` |
 | `discrete:blade-stop` | `raised` | `bladeUp`, `holding` |
 
+Plus three **models from the Open Industry Project** (MIT, © Automation Standard LLC and
+Contributors; provenance and changes in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)),
+data-only GLB parts, static for now (no physics body):
+
+| Part | Footprint | Params (drive `anim.*` nodes) |
+|---|---|---|
+| `discrete:six-axis-robot` | 2 × 1 | `j1`…`j6` (degrees, default OIP home pose) |
+| `discrete:gantry` | 5 × 3 | `x`, `y` carriages, `z` lift (metres) |
+| `discrete:agv` | 3 × 2 | `lift` (forks, m; the mast stage follows at half) |
+
+They use two animators this package contributes: `discrete:joint` (signed degrees, clamped) and
+`discrete:slide` (metres, clamped, optionally following another param). The GLBs are rebuilt by
+`pnpm models:import <path-to-OIP-checkout>` (`scripts/import-oip-models.mjs`: assembled from OIP's
+`rig.json`, `hd.*` finishes, textures dropped, simplified to ≤ 400 KB / ≤ 20 k triangles,
+deterministic bytes).
+
 Shape params (`length`, `width`, `height`, carton size, zone size, …) rebuild the
 simulation when they change; inputs are read every tick and can be bound to any
 provider (a PLC through core, or `holodeck.sim` for a standalone demo). Outputs are
@@ -35,6 +51,11 @@ const world = await SimWorld.create({ setup: scene.setup });
 world.stepN(600);
 scene.read('pe1.blocked');
 ```
+
+In a React host, `useIsoSimulation({ objects, registry, metrics })` runs the scene's
+physics, registers it with the `holodeck.physics` provider and returns `metrics` (with each
+part's outputs merged in) and `layer` for `ProcessEditor`'s `sceneChildren`; the studio
+playground's Viewer and its `/render` route use it.
 
 Behaviour ideas come from the Open Industry Project (MIT, © Automation Standard LLC and
 Contributors); each port cites its source file in `src/physics-parts.ts`.
