@@ -1,6 +1,8 @@
+import { useFrame } from '@react-three/fiber';
 import { Edges } from './Edges';
-import { useMemo } from 'react';
-import { BackSide, BufferAttribute, BufferGeometry, Vector2, type Vector3Tuple } from 'three';
+import { useMemo, useRef } from 'react';
+import { BackSide, BufferAttribute, BufferGeometry, Vector2, type Group, type Vector3Tuple } from 'three';
+import { createCameraFacingInput, cutawayLocalTurn, cutawayWorldTurn, parentWallYaw, readCameraFacing } from './cutaway-facing';
 import { ShadedMesh, WhiteFill } from './Shell';
 import { useHolodeckStyle } from './style-context';
 import { TankAgitator } from './TankAgitator';
@@ -89,6 +91,31 @@ function LiquidFill({ color, opacity }: { color: string; opacity: number }) {
   return (
     <meshBasicMaterial color={color} transparent={!solid} opacity={opacity} depthWrite toneMapped={false} />
   );
+}
+
+/** Reused per frame by every vessel (useFrame callbacks run one at a time). */
+const _cam = createCameraFacingInput();
+
+/**
+ * Turns the returned group (the windowed shell) every frame so the cutaway
+ * faces the camera (cutaway-facing.ts). Writes `rotation.y` directly: no
+ * React state, no re-render, no invalidate. The camera rigs' useFrame runs
+ * first (they mount first, so they subscribe first; same as FloorText in
+ * Label.tsx), so the turn always matches the frame being drawn, and a still
+ * camera renders no frame, so the rendered signal settles as before.
+ */
+function useCutawayFacing() {
+  const ref = useRef<Group>(null);
+  useFrame(({ camera }) => {
+    const shell = ref.current;
+    const vessel = shell?.parent;
+    if (!shell || !vessel) return;
+    vessel.updateWorldMatrix(true, false);
+    const e = vessel.matrixWorld.elements;
+    readCameraFacing(camera, _cam);
+    shell.rotation.y = cutawayLocalTurn(cutawayWorldTurn(_cam, e[12]!, e[14]!), parentWallYaw(e));
+  });
+  return ref;
 }
 
 export function Tank({
@@ -261,6 +288,7 @@ export function Tank({
   const nozzleR = Math.max(0.04, tankR * 0.06);
   const nozzleY = y0 + bodyH * 0.3;
   const nozzleTangent = [Math.cos(nozzleTheta), 0, -Math.sin(nozzleTheta)] as const;
+  const shell = useCutawayFacing();
   const nozzleCenter: Vector3Tuple = [
     tankR * Math.sin(nozzleTheta) + nozzleTangent[0] * (nozzleLen / 2 - nozzleR),
     nozzleY,
@@ -269,203 +297,216 @@ export function Tank({
   return (
     <group position={position}>
       <group key={meshKey}>
-        {useShoulder ? (
-          <>
-            {outer.bowlH > 1e-4 ? (
-              <group
-                position={[0, y0 + outer.bowlH, 0]}
-                scale={[1, tankR > 1e-6 ? outer.bowlH / tankR : 1, 1]}
-              >
-                {p.showWall ? (
-                  <ShadedMesh radius={tankR} {...shade}>
-                    <sphereGeometry
-                      args={[tankR, segs, Math.max(4, domeSegs), 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]}
+        {/* The windowed shell: everything cut on the kept arc (wall, liner, rings, outline lines, dome /
+            cone lid, the front half of the liquid's base ring) turns as one so the window faces the
+            camera (cutaway-facing.ts). Full-circle parts below it stay fixed in the world. */}
+        <group ref={shell}>
+          {useShoulder ? (
+            <>
+              {outer.bowlH > 1e-4 ? (
+                <group
+                  position={[0, y0 + outer.bowlH, 0]}
+                  scale={[1, tankR > 1e-6 ? outer.bowlH / tankR : 1, 1]}
+                >
+                  {p.showWall ? (
+                    <ShadedMesh radius={tankR} {...shade}>
+                      <sphereGeometry
+                        args={[tankR, segs, Math.max(4, domeSegs), 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]}
+                      />
+                    </ShadedMesh>
+                  ) : null}
+                  {p.showLiner ? (
+                    <mesh>
+                      <sphereGeometry
+                        args={[liner, segs, Math.max(4, domeSegs), 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]}
+                      />
+                      <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
+                    </mesh>
+                  ) : null}
+                  {p.showCage ? (
+                    <LineBag
+                      color={p.edgeColor}
+                      positions={sphereMeridiansFromCylinderThetas(
+                        tankR,
+                        // bottleThetas was every radial vs r-mixer's sparse heel.
+                        flaskThetas,
+                        Math.PI / 2 + 0.15,
+                        Math.PI / 2 - 0.15,
+                        Math.max(4, domeSegs),
+                      )}
                     />
-                  </ShadedMesh>
-                ) : null}
-                {p.showLiner ? (
-                  <mesh>
-                    <sphereGeometry
-                      args={[liner, segs, Math.max(4, domeSegs), 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]}
-                    />
-                    <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
+                  ) : null}
+                </group>
+              ) : null}
+              <group position={[0, y0 + outer.bowlH - heelOl + wallH / 2, 0]}>
+                {bodyRingFs.map((f) => (
+                  <mesh
+                    key={`br-${f}`}
+                    position={[0, -wallH / 2 + heelOl + outer.cylH * f, 0]}
+                    rotation={[-Math.PI / 2, 0, 0]}
+                  >
+                    <ringGeometry args={[tankR - p.bodyRingWidth, tankR, 48, 1, keepStart - Math.PI / 2, keepLen]} />
+                    <meshBasicMaterial color={p.edgeColor} />
                   </mesh>
-                ) : null}
-                {p.showCage ? (
+                ))}
+              </group>
+              {p.showCage && shoulderLathes.wall.length > 2 ? (
+                <LineBag
+                  color={p.edgeColor}
+                  positions={flaskMeridianSegments(
+                    shoulderLathes.wall.map((v) => [v.x, v.y] as [number, number]),
+                    mixerWallThetas,
+                  )}
+                />
+              ) : null}
+              {p.showWall && shoulderLathes.wall.length > 2 ? (
+                <ShadedMesh radius={(tankR + topR) / 2} {...shade}>
+                  <latheGeometry args={[shoulderLathes.wall, segs, keepStart, keepLen]} />
+                </ShadedMesh>
+              ) : null}
+              {p.showLiner && shoulderLathes.liner.length > 2 ? (
+                <mesh>
+                  <latheGeometry args={[shoulderLathes.liner, segs, keepStart, keepLen]} />
+                  <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
+                </mesh>
+              ) : null}
+            </>
+          ) : (
+            <group position={[0, bodyMid, 0]}>
+              {p.showCage ? (
+                <>
                   <LineBag
                     color={p.edgeColor}
-                    positions={sphereMeridiansFromCylinderThetas(
-                      tankR,
-                      // bottleThetas was every radial vs r-mixer's sparse heel.
-                      flaskThetas,
-                      Math.PI / 2 + 0.15,
-                      Math.PI / 2 - 0.15,
-                      Math.max(4, domeSegs),
-                    )}
+                    // Step 2 on 15 segs read dense vs r-holdbody outer cage.
+                    positions={cylinderMeridianSegments(tankR, -bodyH / 2, bodyH / 2, keepStart, keepLen, segs, false, FLASK_MERIDIAN_STEP)}
                   />
-                ) : null}
-              </group>
-            ) : null}
-            <group position={[0, y0 + outer.bowlH - heelOl + wallH / 2, 0]}>
+                  {/* Bottom rim all the way round: the window has no wall at the front, so a kept-arc
+                      rim left the base without a ground-contact line there (the liner floor disc is
+                      what you see through the cutout, and this is its outline). */}
+                  <LineBag
+                    color={p.edgeColor}
+                    positions={cylinderArcSegments(tankR, -bodyH / 2, 0, Math.PI * 2, Math.max(segs, 32))}
+                  />
+                  <LineBag
+                    color={p.edgeColor}
+                    positions={cylinderArcSegments(tankR, bodyH / 2, keepStart, keepLen, segs)}
+                  />
+                </>
+              ) : null}
+              {p.showWall ? (
+                <ShadedMesh radius={tankR} {...shade}>
+                  <cylinderGeometry args={[tankR, tankR, bodyH, ...windowArgs]} />
+                  {p.showCage ? null : (
+                    <Edges threshold={p.wallThreshold} color={p.edgeColor} lineWidth={p.lineWidth} />
+                  )}
+                </ShadedMesh>
+              ) : null}
+              {p.showLiner ? (
+                <mesh>
+                  <cylinderGeometry args={[liner, liner, bodyH, ...windowArgs]} />
+                  <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
+                </mesh>
+              ) : null}
+              {/* Back-wall verticals: the outer cage above sits behind the opaque liner, so seen from the
+                  window nothing marked the back wall. Drawn well inside the liner (a hair in front of it
+                  z-fought: only some of the lines survived) so the translucent liquid
+                  (TANK_LIQUID_OPACITY) shows them through the water. They stand on a floor arc, so each
+                  ends on a ring like every other vertical in the vessel style. */}
+              {p.showCage && p.showLiner ? (
+                <>
+                  <LineBag
+                    color={p.edgeColor}
+                    positions={cylinderMeridianSegmentsAt(backR, -bodyH / 2 + BACK_FLOOR_LIFT, bodyH / 2, backWallThetas(segs, keepStart, keepLen))}
+                  />
+                  <LineBag
+                    color={p.edgeColor}
+                    positions={cylinderArcSegments(backR, -bodyH / 2 + BACK_FLOOR_LIFT, keepStart, keepLen, segs)}
+                  />
+                </>
+              ) : null}
+              {/* Floor disc closes the open cylinder so the ground grid / a dish bottom never shows through the window. */}
+              {p.showLiner ? (
+                <mesh position={[0, -bodyH / 2 + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                  <circleGeometry args={[liner, fillSegs]} />
+                  <meshBasicMaterial color={p.linerColor} toneMapped={false} />
+                </mesh>
+              ) : null}
               {bodyRingFs.map((f) => (
-                <mesh
-                  key={`br-${f}`}
-                  position={[0, -wallH / 2 + heelOl + outer.cylH * f, 0]}
-                  rotation={[-Math.PI / 2, 0, 0]}
-                >
+                <mesh key={`br-${f}`} position={[0, -bodyH / 2 + bodyH * f, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                  {/* Ring theta is not cylinder theta; −π/2 lines the arc up with the back wall. */}
                   <ringGeometry args={[tankR - p.bodyRingWidth, tankR, 48, 1, keepStart - Math.PI / 2, keepLen]} />
                   <meshBasicMaterial color={p.edgeColor} />
                 </mesh>
               ))}
             </group>
-            {p.showCage && shoulderLathes.wall.length > 2 ? (
+          )}
+          {top === 'dome' && p.showDome && !useShoulder ? (
+            <group position={[0, bodyTop + p.domeYOffset, 0]} scale={[1, domeScaleY, 1]}>
+              <mesh>
+                <sphereGeometry
+                  args={[domeR, segs, domeSegs, domePhiStart, keepLen, 0, domePhi]}
+                />
+                <WhiteFill />
+              </mesh>
               <LineBag
                 color={p.edgeColor}
-                positions={flaskMeridianSegments(
-                  shoulderLathes.wall.map((v) => [v.x, v.y] as [number, number]),
-                  mixerWallThetas,
+                positions={sphereMeridiansFromCylinderThetas(
+                  domeR,
+                  // Default step 2 on the cap vs r-holdbody sparse dome (wall is already step 3).
+                  domeThetas,
+                  0,
+                  Math.max(0.05, domePhi - (useShoulder ? 0.12 : 0)),
+                  domeSegs,
                 )}
               />
-            ) : null}
-            {p.showWall && shoulderLathes.wall.length > 2 ? (
-              <ShadedMesh radius={(tankR + topR) / 2} {...shade}>
-                <latheGeometry args={[shoulderLathes.wall, segs, keepStart, keepLen]} />
-              </ShadedMesh>
-            ) : null}
-            {p.showLiner && shoulderLathes.liner.length > 2 ? (
-              <mesh>
-                <latheGeometry args={[shoulderLathes.liner, segs, keepStart, keepLen]} />
-                <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
-              </mesh>
-            ) : null}
-          </>
-        ) : (
-          <group position={[0, bodyMid, 0]}>
-            {p.showCage ? (
-              <>
-                <LineBag
-                  color={p.edgeColor}
-                  // Step 2 on 15 segs read dense vs r-holdbody outer cage.
-                  positions={cylinderMeridianSegments(tankR, -bodyH / 2, bodyH / 2, keepStart, keepLen, segs, false, FLASK_MERIDIAN_STEP)}
-                />
-                {/* Bottom rim all the way round: the window has no wall at the front, so a kept-arc
-                    rim left the base without a ground-contact line there (the liner floor disc is
-                    what you see through the cutout, and this is its outline). */}
-                <LineBag
-                  color={p.edgeColor}
-                  positions={cylinderArcSegments(tankR, -bodyH / 2, 0, Math.PI * 2, Math.max(segs, 32))}
-                />
-                <LineBag
-                  color={p.edgeColor}
-                  positions={cylinderArcSegments(tankR, bodyH / 2, keepStart, keepLen, segs)}
-                />
-              </>
-            ) : null}
-            {p.showWall ? (
+              <LineBag
+                color={p.edgeColor}
+                positions={sphereLatitudeArcs(
+                  domeR,
+                  domePhiStart,
+                  keepLen,
+                  Array.from({ length: domeSegs + 1 }, (_, i) => (domePhi * i) / domeSegs).filter(
+                    (_p, i, arr) => !useShoulder || (i > 0 && i < arr.length - 1),
+                  ),
+                  segs,
+                )}
+              />
+            </group>
+          ) : null}
+          {top === 'cone' && coneTop.length > 1 ? (
+            <>
               <ShadedMesh radius={tankR} {...shade}>
-                <cylinderGeometry args={[tankR, tankR, bodyH, ...windowArgs]} />
-                {p.showCage ? null : (
-                  <Edges threshold={p.wallThreshold} color={p.edgeColor} lineWidth={p.lineWidth} />
-                )}
+                <latheGeometry args={[coneTop, segs, keepStart, keepLen]} />
               </ShadedMesh>
-            ) : null}
-            {p.showLiner ? (
               <mesh>
-                <cylinderGeometry args={[liner, liner, bodyH, ...windowArgs]} />
+                <latheGeometry
+                  args={[coneTop.map((v) => new Vector2(v.x * p.linerRatio, v.y)), segs, keepStart, keepLen]}
+                />
                 <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
               </mesh>
-            ) : null}
-            {/* Back-wall verticals: the outer cage above sits behind the opaque liner, so seen from the
-                window nothing marked the back wall. Drawn well inside the liner (a hair in front of it
-                z-fought: only some of the lines survived) so the translucent liquid
-                (TANK_LIQUID_OPACITY) shows them through the water. They stand on a floor arc, so each
-                ends on a ring like every other vertical in the vessel style. */}
-            {p.showCage && p.showLiner ? (
-              <>
-                <LineBag
-                  color={p.edgeColor}
-                  positions={cylinderMeridianSegmentsAt(backR, -bodyH / 2 + BACK_FLOOR_LIFT, bodyH / 2, backWallThetas(segs, keepStart, keepLen))}
-                />
-                <LineBag
-                  color={p.edgeColor}
-                  positions={cylinderArcSegments(backR, -bodyH / 2 + BACK_FLOOR_LIFT, keepStart, keepLen, segs)}
-                />
-              </>
-            ) : null}
-            {/* Floor disc closes the open cylinder so the ground grid / a dish bottom never shows through the window. */}
-            {p.showLiner ? (
-              <mesh position={[0, -bodyH / 2 + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                <circleGeometry args={[liner, fillSegs]} />
-                <meshBasicMaterial color={p.linerColor} toneMapped={false} />
-              </mesh>
-            ) : null}
-            {bodyRingFs.map((f) => (
-              <mesh key={`br-${f}`} position={[0, -bodyH / 2 + bodyH * f, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                {/* Ring theta is not cylinder theta; −π/2 lines the arc up with the back wall. */}
-                <ringGeometry args={[tankR - p.bodyRingWidth, tankR, 48, 1, keepStart - Math.PI / 2, keepLen]} />
-                <meshBasicMaterial color={p.edgeColor} />
-              </mesh>
-            ))}
-          </group>
-        )}
-        {top === 'dome' && p.showDome && !useShoulder ? (
-          <group position={[0, bodyTop + p.domeYOffset, 0]} scale={[1, domeScaleY, 1]}>
-            <mesh>
-              <sphereGeometry
-                args={[domeR, segs, domeSegs, domePhiStart, keepLen, 0, domePhi]}
+              <LineBag
+                color={p.edgeColor}
+                positions={frustumMeridianSegments(tankR, layout.topR, bodyTop, layout.apexY, keepStart, keepLen, segs, false)}
               />
-              <WhiteFill />
-            </mesh>
+              <LineBag color={p.edgeColor} positions={cylinderArcSegments(layout.topR, layout.apexY, keepStart, keepLen, segs)} />
+              <mesh position={[0, layout.apexY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <circleGeometry args={[layout.topR, segs]} />
+                <WhiteFill />
+                <Edges threshold={1} color={p.edgeColor} lineWidth={p.capLineWidth} />
+              </mesh>
+            </>
+          ) : null}
+          {p.showCage && p.showInnerCage && ullageCage ? (
             <LineBag
               color={p.edgeColor}
-              positions={sphereMeridiansFromCylinderThetas(
-                domeR,
-                // Default step 2 on the cap vs r-holdbody sparse dome (wall is already step 3).
-                domeThetas,
-                0,
-                Math.max(0.05, domePhi - (useShoulder ? 0.12 : 0)),
-                domeSegs,
-              )}
+              // Default step 2 made the neck denser than the flask U vs r-holdbody.
+              positions={cylinderMeridianSegments(inner, ullageCage.y0, ullageCage.y1, keepStart, keepLen, segs, false, FLASK_MERIDIAN_STEP)}
             />
-            <LineBag
-              color={p.edgeColor}
-              positions={sphereLatitudeArcs(
-                domeR,
-                domePhiStart,
-                keepLen,
-                Array.from({ length: domeSegs + 1 }, (_, i) => (domePhi * i) / domeSegs).filter(
-                  (_p, i, arr) => !useShoulder || (i > 0 && i < arr.length - 1),
-                ),
-                segs,
-              )}
-            />
-          </group>
-        ) : null}
+          ) : null}
+          {p.showLiquid && lathePts.length > 2 && liquidBase ? <LineBag color={p.edgeColor} positions={liquidBase} /> : null}
+        </group>
         {top === 'flat' ? (
           <TankFlatLid tankR={tankR} bodyTop={bodyTop} segs={segs} fillSegs={fillSegs} params={p} />
-        ) : null}
-        {top === 'cone' && coneTop.length > 1 ? (
-          <>
-            <ShadedMesh radius={tankR} {...shade}>
-              <latheGeometry args={[coneTop, segs, keepStart, keepLen]} />
-            </ShadedMesh>
-            <mesh>
-              <latheGeometry
-                args={[coneTop.map((v) => new Vector2(v.x * p.linerRatio, v.y)), segs, keepStart, keepLen]}
-              />
-              <meshBasicMaterial color={p.linerColor} side={BackSide} toneMapped={false} />
-            </mesh>
-            <LineBag
-              color={p.edgeColor}
-              positions={frustumMeridianSegments(tankR, layout.topR, bodyTop, layout.apexY, keepStart, keepLen, segs, false)}
-            />
-            <LineBag color={p.edgeColor} positions={cylinderArcSegments(layout.topR, layout.apexY, keepStart, keepLen, segs)} />
-            <mesh position={[0, layout.apexY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <circleGeometry args={[layout.topR, segs]} />
-              <WhiteFill />
-              <Edges threshold={1} color={p.edgeColor} lineWidth={p.capLineWidth} />
-            </mesh>
-          </>
         ) : null}
         {bottomProfile.length > 1 ? (
           <>
@@ -535,17 +576,9 @@ export function Tank({
               <LiquidFill color={liquidTones.surface} opacity={p.liquidOpacity} />
             </mesh>
             <LineBag color={p.edgeColor} positions={waterline} />
-            {liquidBase ? <LineBag color={p.edgeColor} positions={liquidBase} /> : null}
           </>
         ) : null}
         {p.showBowl && flaskMeridians ? <LineBag color={p.edgeColor} positions={flaskMeridians} /> : null}
-        {p.showCage && p.showInnerCage && ullageCage ? (
-          <LineBag
-            color={p.edgeColor}
-            // Default step 2 made the neck denser than the flask U vs r-holdbody.
-            positions={cylinderMeridianSegments(inner, ullageCage.y0, ullageCage.y1, keepStart, keepLen, segs, false, FLASK_MERIDIAN_STEP)}
-          />
-        ) : null}
       </group>
       {/* Outside the keyed group so the `anim.agitator` node survives level / size changes (findAnimNodes memoises on the root). */}
       {p.agitator ? (
