@@ -65,6 +65,19 @@ function paletteScene(): IsoSceneFile {
 }
 
 /**
+ * `?scene=cutaway[&vessel=<part id>]`: one vessel (default `tank`; `mixer`, or
+ * any vessel part) alone at the origin, for the cutaway-faces-the-camera
+ * browser test (cutaway-facing-render.test.ts).
+ */
+function cutawayScene(): IsoSceneFile {
+  const vessel = params.get('vessel') ?? 'tank';
+  return {
+    ...emptyScene('cutaway'),
+    objects: [{ id: 'vessel', object: vessel, x: 0, y: 0, params: { level: 0.6 } }],
+  };
+}
+
+/**
  * `?image=<url>`: add an `image` placement (width 2, `height` from
  * `?imageHeight=`, default 0 = keep the loaded aspect) at grid (3, -10), for
  * the late-aspect refit browser test (holodeck#108 / #127).
@@ -84,6 +97,7 @@ function baseScene(): IsoSceneFile {
   if (params.get('scene') === 'editing') return editingScene();
   if (params.get('scene') === 'follow') return followScene();
   if (params.get('scene') === 'palette') return paletteScene();
+  if (params.get('scene') === 'cutaway') return cutawayScene();
   if (params.get('scene') !== 'routing') {
     return PROCESS_SCENE;
   }
