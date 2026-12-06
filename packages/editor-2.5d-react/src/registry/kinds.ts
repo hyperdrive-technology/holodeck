@@ -5,6 +5,7 @@ import {
 } from '@holodeck/sdk';
 import type { IsoAnimator, IsoInspectorPanel, IsoPartDefinition, IsoPartOrigin, IsoPartParamSpec, IsoTheme } from './types';
 import { assetUrlProblem, isHexColor, paramValueProblem } from '../objects/validate';
+import { nozzleMapProblems, portNozzleConflicts } from './nozzles';
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -98,9 +99,23 @@ export function isIsoPartDefinition(item: unknown): item is IsoPartDefinition {
   }
   // Same rule as routing/inline.ts `inlineBodyLength` (0 = a joint-like part with no body).
   if (item.inlineLength !== undefined && !(isNum(item.inlineLength) && item.inlineLength >= 0)) return false;
-  return true;
+  return partConnectionProblems(item).length === 0;
 }
 
+/**
+ * Why a part definition's connection contract is invalid (`[]` = valid):
+ * nozzle shape, `nozzlesOf` type, and grid ports that contradict a nozzle of
+ * the same id. Strings, so package tests and `part_validate` can report them.
+ */
+export function partConnectionProblems(item: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  if (item.nozzles !== undefined) out.push(...nozzleMapProblems(item.nozzles));
+  if (item.nozzlesOf !== undefined && typeof item.nozzlesOf !== 'function') out.push('nozzlesOf must be a function');
+  if (out.length === 0 && item.nozzles !== undefined) {
+    out.push(...portNozzleConflicts(item as Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin'>));
+  }
+  return out;
+}
 
 export function isIsoTheme(item: unknown): item is IsoTheme {
   if (!isObj(item) || !isStr(item.id) || typeof item.label !== 'string' || !isObj(item.style)) return false;
