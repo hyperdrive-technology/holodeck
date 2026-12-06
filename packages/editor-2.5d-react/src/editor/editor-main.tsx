@@ -7,6 +7,9 @@ import type { EditorCamera } from './camera';
 import { ProcessEditor, type ProcessEditorHandle, type ProcessEditorProps } from './ProcessEditor';
 import { imageAspect, setImageAspect } from '../objects/image-aspect';
 import { isViewMode, type ViewMode } from '../iso/view-mode';
+import { HOLODECK_KINDS } from '@holodeck/sdk';
+import { createIsoRegistryWithBuiltins } from '../registry/default';
+import type { IsoPartDefinition, IsoPartProps } from '../registry/types';
 
 const root = document.getElementById('root');
 if (!root) {
@@ -65,6 +68,69 @@ function paletteScene(): IsoSceneFile {
 }
 
 /**
+ * `?scene=flat`: a large, flat plant (a 36 x 36 floor pad) with a red 2 x 2
+ * marker pad at each corner and one tank in the middle, for the 3D
+ * fit-to-scene browser test (holodeck#356): every marker must be in frame.
+ */
+function flatScene(): IsoSceneFile {
+  const red = { fill: '#ff0000', outline: '#ff0000' };
+  return {
+    ...emptyScene('flat'),
+    objects: [
+      { id: 'pad', object: 'area', x: 0, y: 0, width: 36, height: 36 },
+      { id: 'nw', object: 'area', x: -17, y: -17, width: 2, height: 2, params: red },
+      { id: 'ne', object: 'area', x: 17, y: -17, width: 2, height: 2, params: red },
+      { id: 'sw', object: 'area', x: -17, y: 17, width: 2, height: 2, params: red },
+      { id: 'se', object: 'area', x: 17, y: 17, width: 2, height: 2, params: red },
+      { id: 'tank-1', object: 'tank', x: 0, y: 0, height: 3.05, params: { level: 0.5 } },
+    ],
+  };
+}
+
+/**
+ * `?scene=resize`: one resizable column (`test:column`, radius / height
+ * handles) at the origin, for the 3D height-handle drag browser test
+ * (holodeck#357). The built-in tank has no resize handles; installed vessels do.
+ */
+function resizeScene(): IsoSceneFile {
+  return { ...emptyScene('resize'), objects: [{ id: 'column-1', object: 'test:column', x: 0, y: 0, params: { r: 1, h: 3 } }] };
+}
+
+function Column({ params: p }: IsoPartProps) {
+  const r = Number(p.r ?? 1);
+  const h = Number(p.h ?? 3);
+  return (
+    <mesh position={[0, h / 2, 0]}>
+      <cylinderGeometry args={[r, r, h, 32]} />
+      <meshStandardMaterial color="#d8d8d8" />
+    </mesh>
+  );
+}
+
+const COLUMN: IsoPartDefinition = {
+  id: 'test:column',
+  label: 'Column',
+  footprint: { w: 2, h: 2 },
+  params: {
+    r: { type: 'number', label: 'Radius', default: 1, min: 0.25, max: 8, step: 0.01 },
+    h: { type: 'number', label: 'Height', default: 3, min: 0.5, max: 40, step: 0.01 },
+  },
+  resize: { radius: 'r', height: 'h' },
+  footprintOf: (p) => {
+    const d = Math.max(1, Math.round(Number(p.params?.r ?? 1) * 2));
+    return { w: d, h: d };
+  },
+  component: Column,
+};
+
+const registry = (() => {
+  if (params.get('scene') !== 'resize') return undefined;
+  const r = createIsoRegistryWithBuiltins();
+  r.install({ id: 'editor-harness', version: '1', contributions: { [HOLODECK_KINDS.isoPart]: [COLUMN] } });
+  return r;
+})();
+
+/**
  * `?image=<url>`: add an `image` placement (width 2, `height` from
  * `?imageHeight=`, default 0 = keep the loaded aspect) at grid (3, -10), for
  * the late-aspect refit browser test (holodeck#108 / #127).
@@ -84,6 +150,8 @@ function baseScene(): IsoSceneFile {
   if (params.get('scene') === 'editing') return editingScene();
   if (params.get('scene') === 'follow') return followScene();
   if (params.get('scene') === 'palette') return paletteScene();
+  if (params.get('scene') === 'flat') return flatScene();
+  if (params.get('scene') === 'resize') return resizeScene();
   if (params.get('scene') !== 'routing') {
     return PROCESS_SCENE;
   }
@@ -150,6 +218,7 @@ function Host() {
     <ProcessEditor
       scene={scene}
       onChange={setScene}
+      registry={registry}
       mode={mode}
       chrome={chrome}
       camera={camera}

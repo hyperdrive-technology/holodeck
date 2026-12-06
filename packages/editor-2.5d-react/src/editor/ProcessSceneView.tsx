@@ -56,6 +56,7 @@ export function ProcessSceneView({
   onViewModeChange,
   orbit,
   onOrbitChange,
+  orbitAnimationKey,
   showControls = false,
   showGrid = true,
   cursor,
@@ -81,7 +82,7 @@ export function ProcessSceneView({
   children?: ReactNode;
   /** Resolves `scene.theme`. Default: registry from context. */
   registry?: ContributionRegistry;
-} & Pick<IsoCanvasProps, 'revision' | 'holdRender' | 'onRendered' | 'captureRef' | 'viewMode' | 'onViewModeChange' | 'orbit' | 'onOrbitChange'>) {
+} & Pick<IsoCanvasProps, 'revision' | 'holdRender' | 'onRendered' | 'captureRef' | 'viewMode' | 'onViewModeChange' | 'orbit' | 'onOrbitChange' | 'orbitAnimationKey'>) {
   const contextRegistry = useIsoRegistry();
   const holodeckStyle = useIsoThemeStyle(scene.theme, registry);
   const lookAt = target ?? sceneTarget(scene, registry ?? contextRegistry);
@@ -100,6 +101,7 @@ export function ProcessSceneView({
       onViewModeChange={onViewModeChange}
       orbit={orbit}
       onOrbitChange={onOrbitChange}
+      orbitAnimationKey={orbitAnimationKey}
       cursor={cursor}
       holodeckStyle={holodeckStyle}
       registry={registry}

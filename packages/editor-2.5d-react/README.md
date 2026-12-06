@@ -64,7 +64,12 @@ picture; leaving 3D snaps to the nearest iso / 2D yaw (instant with `prefers-red
 Selection, drag-to-move and the resize handles raycast with whichever camera is active, and
 `exportImage` tiles the perspective camera the same way (`setViewOffset`). Maths and the pointer
 mapping: `src/iso/view-mode.ts`; `IsoCanvas` takes the same `viewMode` / `onViewModeChange`
-plus `orbit` / `onOrbitChange`.
+plus `orbit` / `onOrbitChange`. Q / E (a 90-degree turn) and "reset view" animate in 3D: a host
+that changes `orbit` for such a jump bumps `orbitAnimationKey` in the same update (a drag does
+not, so it stays glued to the pointer). Fit in 3D solves the camera distance against every
+corner of the scene box (`fitPerspectiveView` in `src/editor/fit.ts`), so nothing clips. Floor
+text turns 180 degrees when the camera is on its far side, so labels read left-to-right from any
+direction (`assets/process/label-flip.ts`; the iso home view is unchanged).
 
 `stampPlacement(registry, partId, x, y, { objects })` returns exactly what the palette would
 place, for hosts that add parts themselves.
