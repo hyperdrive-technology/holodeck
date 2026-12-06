@@ -12,6 +12,7 @@ import {
   rotateOrbit,
   switchViewMode,
   VIEW_MODES,
+  zoomForDistance,
   type OrbitPose,
   type ViewMode,
 } from '../iso/view-mode';
@@ -26,6 +27,8 @@ import { clampZoom, WHEEL_ZOOM_STEP } from '../iso/pan';
 import { renderState, useRevision } from '../iso/render-signal';
 import { useWebGPUSupport } from '../iso/use-webgpu';
 import { fitPerspectiveView, fitView, sceneWorldBox } from './fit';
+import { requestHomePose, requestOrbit, requestPoseForMode, viewRequestProblems, type EditorViewRequest } from './view-request';
+import type { IsoPose } from '../iso/pose';
 import { armedPart, hostPlacingAction } from './placing-sync';
 import {
   committedScene,
@@ -107,6 +110,15 @@ export interface ProcessEditorHandle {
   exportImage: (options?: ImageExportOptions) => Promise<ExportedImage>;
 }
 
+/** What the canvas shows: the user's view, or an export's (`exportImage({ view })`). */
+interface ShownView {
+  mode: ViewMode;
+  pose: IsoPose;
+  orbit: OrbitPose;
+  zoom: number;
+  target: Vector3Tuple;
+}
+
 function resolveChrome(chrome: ProcessEditorProps['chrome']): Required<ProcessEditorChrome> {
   if (chrome === 'canvas') return { rail: false, palette: false, layers: false, inspector: false, bottomBar: false };
   const c = chrome === 'full' || chrome === undefined ? {} : chrome;
@@ -176,6 +188,16 @@ export interface ProcessEditorProps {
   /** The user switched the view (bottom bar, shortcuts 1 / 2 / 3 / X). */
   onViewModeChange?: (mode: ViewMode) => void;
   /**
+   * The direction the editor treats as home (holodeck#354, view-request.ts):
+   * `yaw` turns the iso / 2D home pose and the 3D orbit, `elevation` sets the
+   * 3D home elevation and `distance` the 3D camera distance a fit lands on
+   * (instead of framing the scene). Fit, document switches and the initial
+   * view use it. `mode` is ignored here: pass `viewMode`. Read when a fit
+   * runs, so a change shows on the next fit. The studio's `/render` route
+   * uses it for MCP `scene_render`; omit it for the default iso home.
+   */
+  homeView?: EditorViewRequest;
+  /**
    * Arm the place tool for a part from outside (a host library click):
    * the next floor click stamps it. `null` returns to select. Omit to leave
    * the tool to the editor.
@@ -227,6 +249,7 @@ export function ProcessEditor({
   onCameraChange,
   viewMode: viewModeProp,
   onViewModeChange,
+  homeView,
   placing,
   onPlacingChange,
   onPlaced,
@@ -240,7 +263,15 @@ export function ProcessEditor({
   const registryVersion = useIsoRegistryVersion(registry);
   const readOnly = mode === 'run';
   const chrome = resolveChrome(chromeProp);
-  const home = useMemo(() => initialIsoPose(18), []);
+  /** The default iso home pose; `homeView` turns it (`home`), exports with a view start from it too. */
+  const baseHome = useMemo(() => initialIsoPose(18), []);
+  const home = useMemo(() => requestHomePose(baseHome, homeView?.yaw === undefined ? undefined : { yaw: homeView.yaw }), [baseHome, homeView?.yaw]);
+  /** The 3D orbit fits and document switches land on: the home direction at the iso (or `homeView`) elevation. */
+  const homeOrbit = useMemo(
+    () => requestOrbit(baseHome, { ...(homeView?.yaw === undefined ? {} : { yaw: homeView.yaw }), ...(homeView?.elevation === undefined ? {} : { elevation: homeView.elevation }) }),
+    [baseHome, homeView?.yaw, homeView?.elevation],
+  );
+  const homeDistance = homeView?.distance;
   const [state, dispatch] = useReducer(
     editorReducer,
     undefined,
@@ -262,7 +293,7 @@ export function ProcessEditor({
   // applied by the effect further down, so a switch always goes through `switchViewMode`.
   const [viewModeState, setViewModeState] = useState<ViewMode>(initialMode);
   const viewMode = effectiveViewMode(viewModeState, pose);
-  const [orbit, setOrbit] = useState<OrbitPose>(() => orbitFromPose(pose));
+  const [orbit, setOrbit] = useState<OrbitPose>(() => (pose === home ? homeOrbit : orbitFromPose(pose)));
   // Bumped with an orbit change that should animate (Q / E, reset view; IsoCanvas `orbitAnimationKey`).
   const [orbitTurns, setOrbitTurns] = useState(0);
   const [target, setTarget] = useState<Vector3Tuple>(() => initialCamera.current?.target ?? sceneTarget(scene, registry));
@@ -302,20 +333,30 @@ export function ProcessEditor({
   hostViewModeRef.current = isViewMode(viewModeProp);
   /** The home pose in the current view mode: fit and document switches keep 2D in 2D (3D keeps the iso home pose and resets the orbit). */
   const homeForView = useCallback(() => (viewModeRef.current === '2d' ? toggleTopDown(home, home.radius) : home), [home]);
-  /** Zoom + look-at that frame the whole scene at the home pose; null while the canvas is unmeasured. */
-  const fitScene = useCallback(
-    (target: IsoSceneFile) => {
+  /**
+   * Zoom + look-at that frame the whole scene for `mode` seen from `pose` (iso / 2D) or `orbit` (3D);
+   * in 3D a `distance` sets the zoom instead of the frame. Null while the canvas is unmeasured.
+   */
+  const fitFor = useCallback(
+    (target: IsoSceneFile, mode: ViewMode, pose: IsoPose, orbit: OrbitPose, distance?: number) => {
       if (!view || target.objects.length === 0) return null;
       const box = sceneWorldBox(target, (id) => registry.get<IsoPartDefinition>(HOLODECK_KINDS.isoPart, id));
       // Framed for the view the fit lands on: the iso home, top-down in 2D, or
-      // in 3D the orbit from the home pose with a real perspective fit (holodeck#356).
-      if (viewModeRef.current === '3d') {
-        const { zoom, target } = fitPerspectiveView(box, orbitFromPose(home), view.w, view.h);
-        return { zoom, target };
+      // in 3D the home orbit with a real perspective fit (holodeck#356).
+      if (mode === '3d') {
+        const fit = fitPerspectiveView(box, orbit, view.w, view.h);
+        return { zoom: distance === undefined ? fit.zoom : clampZoomFor('3d', zoomForDistance(distance, view.h)), target: fit.target };
       }
-      return fitView(box, homeForView(), view.w, view.h);
+      return fitView(box, pose, view.w, view.h);
     },
-    [view, registry, homeForView, home],
+    [view, registry],
+  );
+  const fitForRef = useRef(fitFor);
+  fitForRef.current = fitFor;
+  /** Zoom + look-at that frame the whole scene at the home pose / orbit of the current mode. */
+  const fitScene = useCallback(
+    (target: IsoSceneFile) => fitFor(target, viewModeRef.current, homeForView(), homeOrbit, homeDistance),
+    [fitFor, homeForView, homeOrbit, homeDistance],
   );
 
   // Fit when the scene id first appears (mount, or the host swapping documents).
@@ -352,9 +393,9 @@ export function ProcessEditor({
     setFitImageSrcs(sceneImageSrcs(scene.objects));
     if (sceneChanged) {
       setPose(homeForView());
-      setOrbit(orbitFromPose(home));
+      setOrbit(homeOrbit);
     }
-  }, [scene.id, hasObjects, fitScene, home, homeForView, setFitImageSrcs]);
+  }, [scene.id, hasObjects, fitScene, homeOrbit, homeForView, setFitImageSrcs]);
 
   // Images loading after the fit (holodeck#108): the square guess becomes the
   // real aspect and the bounds change, so refit while the view is still the
@@ -469,7 +510,12 @@ export function ProcessEditor({
   // null. A fresh id per export is part of the revision, so every export waits
   // for a frame drawn with the editor overlays hidden, even two back to back.
   const [captureId, setCaptureId] = useState<number | null>(null);
-  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, viewMode, orbit, view, holdRender, captureId, sceneChildren]);
+  // An export drawn from another view (`exportImage({ view })`, holodeck#354): what the canvas
+  // shows while it runs. The user's own zoom / target / pose / orbit / mode are never touched,
+  // so clearing this brings their view back.
+  const [captureView, setCaptureView] = useState<ShownView | null>(null);
+  const shown: ShownView = captureView ?? { mode: viewMode, pose, orbit, zoom, target };
+  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, viewMode, orbit, view, holdRender, captureId, captureView, sceneChildren]);
   const revisionRef = useRef(revision);
   revisionRef.current = revision;
   const [renderedRevision, setRenderedRevision] = useState<number | null>(null);
@@ -515,10 +561,31 @@ export function ProcessEditor({
   }, []);
   const exportImage = useCallback((options: ImageExportOptions = {}): Promise<ExportedImage> => {
     const run = async (): Promise<ExportedImage> => {
-      const { signal } = options;
+      const { signal, view: request, ...captureOptions } = options;
       if (signal?.aborted) throw signal.reason ?? new DOMException('image export aborted', 'AbortError');
       if (!mounted.current) throw new ImageExportError('the editor was unmounted before this image export started');
       if (webgpuRef.current === 'missing') throw new ImageExportError('image export needs WebGPU, which this browser does not provide');
+      const problems = viewRequestProblems(request, { requireMode3d: true });
+      if (problems.length) throw new ImageExportError(`invalid export view: ${problems.join('; ')}`);
+      if (request) {
+        setCaptureView(resolveShownView(request));
+      }
+      try {
+        return await attempts(signal, captureOptions);
+      } finally {
+        if (request) setCaptureView(null);
+      }
+    };
+    /** The view an export with `request` shows: its mode (default: the current one), direction and distance, fitted. */
+    const resolveShownView = (request: EditorViewRequest): ShownView => {
+      const v = viewNow.current;
+      const mode = request.mode ?? v.viewMode;
+      const pose = requestPoseForMode(baseHome, request, mode === '3d' ? 'iso' : mode);
+      const orbit = requestOrbit(baseHome, request);
+      const fit = fitForRef.current(sceneForFit.current, mode, pose, orbit, request.distance);
+      return { mode, pose, orbit, zoom: fit?.zoom ?? clampZoomFor(mode, v.zoom), target: fit?.target ?? v.target };
+    };
+    const attempts = async (signal: AbortSignal | undefined, captureOptions: Omit<ImageExportOptions, 'signal' | 'view'>): Promise<ExportedImage> => {
       // A live-data change mid-capture would put different revisions in different
       // tiles; capture() then throws SceneChangedError and we start again with a
       // fresh id (so the wait below really waits for the new frame), up to a limit (holodeck#159).
@@ -551,7 +618,7 @@ export function ProcessEditor({
           });
           const capture = captureRef.current;
           if (!mounted.current || !capture) throw new ImageExportError('the canvas is not mounted');
-          return await capture.capture({ ...options, revision: () => revisionRef.current });
+          return await capture.capture({ ...captureOptions, signal, revision: () => revisionRef.current });
         } catch (error) {
           if (error instanceof SceneChangedError && !mounted.current) throw new ImageExportError('the editor was unmounted during this image export');
           if (error instanceof SceneChangedError && attempt < EXPORT_ATTEMPTS && !signal?.aborted && mounted.current) continue;
@@ -564,7 +631,7 @@ export function ProcessEditor({
     const result = exportChain.current.then(run, run);
     exportChain.current = result.catch(() => undefined);
     return result;
-  }, []);
+  }, [baseHome]);
 
   // Host callbacks via refs so effects below depend only on what they watch.
   const onChangeRef = useRef(onChange);
@@ -959,7 +1026,7 @@ export function ProcessEditor({
     setZoom(fit?.zoom ?? 20);
     setTarget(fit?.target ?? sceneTarget(state.scene, registry));
     setPose(homeForView());
-    setOrbit(orbitFromPose(home));
+    setOrbit(homeOrbit);
   };
   fitRef.current = fitNow;
   const act = useCallback((action: EditorAction) => dispatch(action), []);
@@ -1117,20 +1184,20 @@ export function ProcessEditor({
             <div style={FILL}>
             <ProcessSceneView
               scene={state.scene}
-              zoom={zoom}
+              zoom={shown.zoom}
               onZoomChange={userZoom}
-              target={target}
+              target={shown.target}
               onTargetChange={userTarget}
               forcePan={spacePan}
-              pose={pose}
+              pose={shown.pose}
               onPoseChange={(p) => {
                 userMovedView.current = true;
                 cameraDirty.current = true;
                 setPose(p);
               }}
-              viewMode={viewMode}
+              viewMode={shown.mode}
               onViewModeChange={userViewMode}
-              orbit={orbit}
+              orbit={shown.orbit}
               onOrbitChange={(o) => {
                 userMovedView.current = true;
                 setOrbit(o);
