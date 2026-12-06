@@ -26,6 +26,7 @@ import {
   poseFromOrbit,
   poseViewMode,
   pressGesture,
+  resetOrbit,
   rotateOrbit,
   snapYawTo2d,
   snapYawToIso,
@@ -321,5 +322,36 @@ describe('pointer mapping', () => {
     expect(pressGesture({ ...d3, canOrbit: false })).toBe('pan');
     expect(pressGesture({ ...d3, button: 2, canPan: false })).toBeNull();
     expect(pressGesture({ ...d3, button: 3 })).toBeNull();
+  });
+});
+
+describe('lerpFrame for an orbit turn (holodeck#355)', () => {
+  it('Q Q Q pressed during a turn keeps turning the same way (no shortest-path reversal)', () => {
+    const from = { yaw: 0.3, elevation: 0.6, fovDeg: 40 };
+    const to = { yaw: 0.3 + (3 * Math.PI) / 2, elevation: 0.6, fovDeg: 40 };
+    expect(lerpFrame(from, to, 0.5, false).yaw).toBeCloseTo(0.3 + (3 * Math.PI) / 4, 9);
+    // The mode-switch default still takes the short way.
+    const short = lerpFrame(from, to, 0.5).yaw;
+    expect(Math.cos(short)).toBeCloseTo(Math.cos(0.3 - Math.PI / 4), 9);
+    expect(Math.sin(short)).toBeCloseTo(Math.sin(0.3 - Math.PI / 4), 9);
+    expect(lerpFrame(from, to, 1, false)).toEqual(to);
+  });
+});
+
+describe('resetOrbit (holodeck#364 review)', () => {
+  const pose = initialIsoPose(18);
+  const home = orbitFromPose(pose);
+  it('after four Q presses (one revolution) reset is a no-op turn, not a full spin', () => {
+    let o = home;
+    for (let i = 0; i < 4; i++) o = rotateOrbit(o, 1);
+    expect(resetOrbit(o, pose).yaw).toBeCloseTo(o.yaw, 9);
+  });
+  it('lands on the home direction by the short way, keeping the home elevation', () => {
+    const turned = { yaw: home.yaw + 6 * Math.PI + 0.7, elevation: 1.1 };
+    const r = resetOrbit(turned, pose);
+    expect(r.elevation).toBe(home.elevation);
+    expect(Math.cos(r.yaw)).toBeCloseTo(Math.cos(home.yaw), 9);
+    expect(Math.sin(r.yaw)).toBeCloseTo(Math.sin(home.yaw), 9);
+    expect(Math.abs(r.yaw - turned.yaw)).toBeLessThanOrEqual(Math.PI);
   });
 });

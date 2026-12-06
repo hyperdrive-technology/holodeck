@@ -125,6 +125,7 @@ export {
   ORBIT_FOV_DEG,
   orbitDistance,
   orbitFromPose,
+  resetOrbit,
   poseFromOrbit,
   pressGesture,
   switchViewMode,
