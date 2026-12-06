@@ -25,7 +25,7 @@ import { HOLODECK_KINDS, type ContributionRegistry } from '@holodeck/sdk';
 import { createIsoRegistryWithBuiltins, GRID_CELL_SIZE, ISO_ENGINE_ID, ProcessEditor } from '@holodeck/editor-2.5d-react';
 import { useMemo } from 'react';
 import { useIsoSimulation } from '@holodeck/library-discrete';
-import type { IsoPartDefinition, IsoSceneFile } from '@holodeck/editor-2.5d-react';
+import type { EditorViewRequest, IsoPartDefinition, IsoSceneFile } from '@holodeck/editor-2.5d-react';
 import { useStudio } from '../studio-context';
 import { readRenderInput, RENDER_INPUT_GLOBAL, type RenderModel } from './render-input';
 
@@ -54,11 +54,11 @@ export function modelScene(model: RenderModel): { registry: ContributionRegistry
   return { registry, scene: { id: 'render-model', name: model.label, gridCellSize: GRID_CELL_SIZE, objects: [{ id: 'model', object: RENDER_MODEL_PART_ID, x: 0, y: 0 }] } };
 }
 
-function ModelRender({ model, root }: { model: RenderModel; root: Record<string, string> }) {
+function ModelRender({ model, view, root }: { model: RenderModel; view?: EditorViewRequest; root: Record<string, string> }) {
   const { registry, scene } = useMemo(() => modelScene(model), [model]);
   return (
     <div {...root} data-render-input="model">
-      <ProcessEditor scene={scene} onChange={noop} mode="run" chrome="canvas" registry={registry} />
+      <ProcessEditor scene={scene} onChange={noop} mode="run" chrome="canvas" registry={registry} viewMode={view?.mode} homeView={view} />
     </div>
   );
 }
@@ -68,7 +68,7 @@ export function RenderRoute({ input: given }: { input?: Record<string, unknown> 
   // Read once: the host sets the global before the app loads and never changes it.
   const input = useMemo(() => readRenderInput(host, given), [host, given]);
   const root = { 'data-testid': 'render', 'data-render-input': input.kind, className: 'relative flex h-full w-full flex-1 overflow-hidden bg-white' };
-  if (input.kind === 'model') return <ModelRender model={input.model} root={root} />;
+  if (input.kind === 'model') return <ModelRender model={input.model} view={input.view} root={root} />;
   if (input.kind === 'missing') {
     return (
       <div {...root}>
@@ -90,15 +90,21 @@ export function RenderRoute({ input: given }: { input?: Record<string, unknown> 
       </div>
     );
   }
-  return <DocumentRender scene={(input.document as { body: IsoSceneFile }).body} registry={host.registry} root={root} />;
+  return <DocumentRender scene={(input.document as { body: IsoSceneFile }).body} view={input.view} registry={host.registry} root={root} />;
 }
 
-function DocumentRender({ scene, registry, root }: { scene: IsoSceneFile; registry: ContributionRegistry; root: Record<string, string> }) {
+/**
+ * `view` (RENDER_VIEW_GLOBAL, holodeck#354): the editor mounts straight into
+ * its mode (`viewMode`, no animation) and fits from its direction (`homeView`).
+ */
+function DocumentRender({ scene, view, registry, root }: { scene: IsoSceneFile; view?: EditorViewRequest; registry: ContributionRegistry; root: Record<string, string> }) {
   const sim = useIsoSimulation({ objects: scene.objects, registry, preroll: RENDER_SIM_PREROLL_SECONDS, startPaused: true });
   const waiting = sim.active && !sim.world;
   return (
     <div {...root} data-render-simulation={sim.active ? (sim.world ? 'ready' : 'pending') : 'none'}>
-      {waiting ? null : <ProcessEditor scene={scene} onChange={noop} mode="run" chrome="canvas" registry={registry} metrics={sim.metrics} sceneChildren={sim.layer} />}
+      {waiting ? null : (
+        <ProcessEditor scene={scene} onChange={noop} mode="run" chrome="canvas" registry={registry} metrics={sim.metrics} sceneChildren={sim.layer} viewMode={view?.mode} homeView={view} />
+      )}
     </div>
   );
 }

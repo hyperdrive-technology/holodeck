@@ -11,7 +11,7 @@ import { HOLODECK_KINDS } from '@holodeck/sdk';
 import { modelScene, RENDER_MODEL_PART_ID, RENDER_SIM_PREROLL_SECONDS, RenderRoute } from './RenderRoute';
 import { createPackagingLineDocument } from '../samples/packaging-line';
 import { withRequires } from '../host/document-checks';
-import { readRenderInput, RENDER_INPUT_GLOBAL, RENDER_MODEL_FORMAT } from './render-input';
+import { readRenderInput, RENDER_INPUT_GLOBAL, RENDER_MODEL_FORMAT, RENDER_VIEW_GLOBAL } from './render-input';
 
 const editor = vi.hoisted(() => ({ props: null as ProcessEditorProps | null }));
 
@@ -73,6 +73,25 @@ describe('readRenderInput', () => {
     expect(bad.kind === 'invalid' && bad.problems.map((p) => p.split(':')[0])).toEqual(['footprint', 'height', 'label']);
   });
 
+  it('reads an optional view (holodeck#354) next to a document or a model', () => {
+    const view = { mode: '3d', yaw: 2, elevation: 0.5, distance: 30 };
+    expect(readRenderInput(host, { [RENDER_INPUT_GLOBAL]: plant(), [RENDER_VIEW_GLOBAL]: view })).toMatchObject({ kind: 'ok', view });
+    expect(readRenderInput(host, { [RENDER_INPUT_GLOBAL]: plant(), [RENDER_VIEW_GLOBAL]: null })).not.toHaveProperty('view');
+    expect(readRenderInput(host, { [RENDER_INPUT_GLOBAL]: plant() })).not.toHaveProperty('view');
+    const model = { format: RENDER_MODEL_FORMAT, url: '/m.glb', footprint: { w: 1, h: 1 }, height: 1 };
+    expect(readRenderInput(host, { [RENDER_INPUT_GLOBAL]: model, [RENDER_VIEW_GLOBAL]: { mode: '2d' } })).toMatchObject({ kind: 'model', view: { mode: '2d' } });
+  });
+
+  it('a bad view is invalid with every problem, after the document\'s own', () => {
+    const read = readRenderInput(host, { [RENDER_INPUT_GLOBAL]: plant(), [RENDER_VIEW_GLOBAL]: { mode: 'iso', elevation: 0.5, distance: -2 } });
+    expect(read).toMatchObject({ kind: 'invalid' });
+    expect(read.kind === 'invalid' && read.problems.map((p) => p.split(':')[0])).toEqual(['view.distance', 'view.elevation', 'view.distance']);
+    const both = readRenderInput(host, { [RENDER_INPUT_GLOBAL]: 'junk', [RENDER_VIEW_GLOBAL]: 'side' });
+    expect(both).toEqual({ kind: 'invalid', problems: ['document: must be a JSON object', 'view: must be an object'] });
+    // Nothing to draw: a view alone is still "missing".
+    expect(readRenderInput(host, { [RENDER_VIEW_GLOBAL]: { mode: '3d' } })).toEqual({ kind: 'missing' });
+  });
+
   it('refuses a document with credentials in a connection, like an import', () => {
     const doc = { ...plant(), connections: [{ id: 'api', provider: 'holodeck.http', config: { url: 'https://u:p@example.com/x' } }] };
     expect(readRenderInput(host, { [RENDER_INPUT_GLOBAL]: doc }).kind).toBe('invalid');
@@ -110,6 +129,18 @@ describe('RenderRoute', () => {
     const { registry } = modelScene({ url: '/m.glb', footprint: { w: 1, h: 1 }, height: 1, label: 'M' });
     expect(registry.get(HOLODECK_KINDS.isoPart, 'tank')).toBeDefined();
     expect(registry.list(HOLODECK_KINDS.isoTheme).length).toBeGreaterThan(0);
+  });
+
+  it('a view mounts the editor straight in its mode and fits from its direction', () => {
+    const view = { mode: '3d', yaw: 2.5, elevation: 0.4 } as const;
+    mount({ [RENDER_INPUT_GLOBAL]: plant(), [RENDER_VIEW_GLOBAL]: view });
+    expect(editor.props).toMatchObject({ viewMode: '3d', homeView: view });
+  });
+
+  it('without a view the editor gets no view props (iso home, as before)', () => {
+    mount({ [RENDER_INPUT_GLOBAL]: plant() });
+    expect(editor.props?.viewMode).toBeUndefined();
+    expect(editor.props?.homeView).toBeUndefined();
   });
 
   it('draws a valid document in run mode with the canvas chrome only', () => {

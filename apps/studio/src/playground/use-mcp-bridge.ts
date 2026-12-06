@@ -16,17 +16,19 @@ import { createPlaygroundBridgeHandler, installedProviders } from './mcp-bridge-
 
 export interface McpBridgeOptions {
   tab: string;
+  /** The canvas view mode (`iso` | `2d` | `3d`), reported by `playground_state`. */
+  viewMode: string;
   /** A dialog owns the working copy (reset, conflict, rebuilding): why, or null. */
   blocked: string | null;
 }
 
-export function useMcpBridge(session: DocumentSession, { tab, blocked }: McpBridgeOptions): BridgeClientState | null {
+export function useMcpBridge(session: DocumentSession, { tab, viewMode, blocked }: McpBridgeOptions): BridgeClientState | null {
   const { host } = useStudio();
   const [state, setState] = useState<BridgeClientState | null>(null);
   // Everything the handler reads goes through refs: one client for the
   // workspace's lifetime, always seeing the latest render.
-  const live = useRef({ session, tab, blocked });
-  live.current = { session, tab, blocked };
+  const live = useRef({ session, tab, viewMode, blocked });
+  live.current = { session, tab, viewMode, blocked };
   const client = useRef<BridgeClient | null>(null);
 
   useEffect(() => {
@@ -35,6 +37,7 @@ export function useMcpBridge(session: DocumentSession, { tab, blocked }: McpBrid
       doc: () => now().session.docRef.current,
       editor: () => now().session.editorRef.current,
       tab: () => now().tab,
+      viewMode: () => now().viewMode,
       blocked: () => now().blocked ?? (hasUncommittedDraft() ? 'the user is typing in the inspector' : null),
       save: () => {
         const w = now().session.writer.getState();

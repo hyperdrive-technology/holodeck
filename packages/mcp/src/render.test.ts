@@ -92,7 +92,16 @@ root.setAttribute('data-testid', 'render');
 root.style.cssText = 'width:100vw;height:100vh;background:#fff';
 document.body.appendChild(root);
 if (!doc) root.setAttribute('data-render-input', 'missing');
-else if (mode === 'invalid') {
+else if (mode === 'echo-view') {
+  // Hands the view global back through the refusal path, so a test can see what the page got.
+  root.setAttribute('data-render-input', 'invalid');
+  const li = document.createElement('li');
+  li.textContent = JSON.stringify(window.__HOLODECK_RENDER_VIEW__ ?? null);
+  const ul = document.createElement('ul');
+  ul.setAttribute('data-testid', 'render-problems');
+  ul.appendChild(li);
+  root.appendChild(ul);
+} else if (mode === 'invalid') {
   root.setAttribute('data-render-input', 'invalid');
   root.innerHTML = '<ul data-testid="render-problems"><li>body.objects: must be an array</li></ul>';
 } else {
@@ -157,6 +166,20 @@ describe.skipIf(!chromiumPath)('SceneRenderer (fake studio build, real Chromium)
     expect([decoded.width, decoded.height]).toEqual([200, 120]);
     expect(isUniform(png)).toBe(false);
     expect(renderer.running).toBe(true);
+  });
+
+  it('a view reaches the page as RENDER_VIEW_GLOBAL; without one the global is not set (holodeck#354)', async () => {
+    const view = { mode: '3d', yaw: 1.5, elevation: 0.5, distance: 20 };
+    const echoed = async (v?: unknown) => {
+      try {
+        await renderer.render({ name: 'echo-view' }, { width: 200, height: 120 }, v);
+      } catch (error) {
+        return JSON.parse((error as ToolError).problems[0]!) as unknown;
+      }
+      throw new Error('expected a refusal');
+    };
+    expect(await echoed(view)).toEqual(view);
+    expect(await echoed()).toBeNull();
   });
 
   it('unsupported (no WebGPU) is an explicit error, not an image', async () => {

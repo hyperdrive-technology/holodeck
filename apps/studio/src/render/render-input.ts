@@ -13,10 +13,17 @@
  * page, and never reads or writes the document store.
  */
 
+import { viewRequestProblems, type EditorViewRequest } from '@holodeck/editor-2.5d-react';
 import type { HolodeckDocument, HolodeckHost } from '@holodeck/sdk';
 import { parseDocumentValue } from '../documents/io';
 
 export const RENDER_INPUT_GLOBAL = '__HOLODECK_RENDER__';
+/**
+ * Optional second global: the view to render from (holodeck#354), an editor
+ * `EditorViewRequest` (mode, yaw / elevation in radians, distance). Absent =
+ * the iso home view. Elevation and distance need mode `3d`.
+ */
+export const RENDER_VIEW_GLOBAL = '__HOLODECK_RENDER_VIEW__';
 /** `format` of a model input (packages/mcp/src/render.ts RENDER_MODEL_FORMAT). */
 export const RENDER_MODEL_FORMAT = 'holodeck.render-model.v1';
 /** Largest footprint side (grid cells) and height (world units) a model input may claim. */
@@ -32,8 +39,8 @@ export interface RenderModel {
 export type RenderInput =
   | { kind: 'missing' }
   | { kind: 'invalid'; problems: string[] }
-  | { kind: 'ok'; document: HolodeckDocument }
-  | { kind: 'model'; model: RenderModel };
+  | { kind: 'ok'; document: HolodeckDocument; view?: EditorViewRequest }
+  | { kind: 'model'; model: RenderModel; view?: EditorViewRequest };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isSize = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_RENDER_MODEL_SIZE;
@@ -54,11 +61,23 @@ export function readRenderModel(raw: Record<string, unknown>): RenderInput {
   return { kind: 'model', model: { url: url as string, footprint: { w: footprint.w, h: footprint.h }, height: raw.height as number, label: (raw.label as string | undefined) ?? 'Model' } };
 }
 
-/** Validate whatever the host put in `RENDER_INPUT_GLOBAL`, as a file import would. Never throws. */
+/**
+ * Validate whatever the host put in `RENDER_INPUT_GLOBAL` (as a file import
+ * would) and `RENDER_VIEW_GLOBAL`. Never throws; a bad view is `invalid`
+ * with its problems listed after the input's own.
+ */
 export function readRenderInput(host: HolodeckHost, win: Record<string, unknown> = window as unknown as Record<string, unknown>): RenderInput {
   const raw = win[RENDER_INPUT_GLOBAL];
   if (raw === undefined || raw === null) return { kind: 'missing' };
-  if (isRecord(raw) && raw.format === RENDER_MODEL_FORMAT) return readRenderModel(raw);
-  const parsed = parseDocumentValue(raw, host);
-  return parsed.ok ? { kind: 'ok', document: parsed.document } : { kind: 'invalid', problems: parsed.problems };
+  const rawView = win[RENDER_VIEW_GLOBAL] ?? undefined;
+  const viewProblems = viewRequestProblems(rawView, { requireMode3d: true });
+  let input: RenderInput;
+  if (isRecord(raw) && raw.format === RENDER_MODEL_FORMAT) input = readRenderModel(raw);
+  else {
+    const parsed = parseDocumentValue(raw, host);
+    input = parsed.ok ? { kind: 'ok', document: parsed.document } : { kind: 'invalid', problems: parsed.problems };
+  }
+  if (viewProblems.length) return { kind: 'invalid', problems: [...(input.kind === 'invalid' ? input.problems : []), ...viewProblems] };
+  if (rawView === undefined || input.kind === 'invalid' || input.kind === 'missing') return input;
+  return { ...input, view: rawView as EditorViewRequest };
 }

@@ -109,6 +109,8 @@ export interface SessionState {
   /** The working copy (what the canvas shows, saved or not). */
   document: unknown;
   tab: string;
+  /** The canvas view mode the user sees (`iso` | `2d` | `3d`), holodeck#354. Omitted by an older tab. */
+  viewMode?: string;
   save: { status: string; revision: number; dirty: boolean };
   selectedId: string | null;
   /** Why edits are refused right now (a dialog is open, a gesture is in progress), or null. */
@@ -145,6 +147,11 @@ export interface BrowseParams {
 export interface ScreenshotParams {
   /** Image scale over the canvas size (1–4). */
   scale?: number;
+  /**
+   * Draw the capture from this view (editor `EditorViewRequest`: mode, yaw / elevation in radians,
+   * distance), fitted; the user's view comes back afterwards (holodeck#354). Omitted: the current view.
+   */
+  view?: unknown;
 }
 
 export interface ScreenshotResult {
