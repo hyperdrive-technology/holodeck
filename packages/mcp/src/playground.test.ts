@@ -310,7 +310,7 @@ describe('playground_state / playground_screenshot', () => {
     expect(sent.params.view.distance).toBe(25);
     // Only the azimuth: no mode (the tab keeps its own), iso yaw turned one Q.
     await h.call('playground_screenshot', { azimuth: 90 });
-    const azOnly = bridge.requests.at(-1) as { params: { view: Record<string, unknown> } };
+    const azOnly = bridge.requests.at(-1) as unknown as { params: { view: Record<string, number> } };
     expect(Object.keys(azOnly.params.view)).toEqual(['yaw']);
     expect(azOnly.params.view.yaw).toBeCloseTo((3 * Math.PI) / 4, 12);
   });
