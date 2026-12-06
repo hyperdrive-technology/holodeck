@@ -515,6 +515,20 @@ export function ProcessEditor({
   // so clearing this brings their view back.
   const [captureView, setCaptureView] = useState<ShownView | null>(null);
   const shown: ShownView = captureView ?? { mode: viewMode, pose, orbit, zoom, target };
+  // While an export view shows, and in the commit that switches back, the canvas converts between
+  // the two views (IsoCanvas `viewTransition`: orbit from pose, pose from orbit, zoom clamp) and
+  // reports the result through onPoseChange / onOrbitChange / onZoomChange. Those are not the
+  // user's, so they are dropped. Set true by exportImage before the view shows; cleared by the
+  // effect below, which runs after IsoCanvas's own effects in the commit that restores the view
+  // (child effects run first), so the restore transition is still dropped.
+  const showingCaptureView = useRef(false);
+  useEffect(() => {
+    if (!captureView) showingCaptureView.current = false;
+  }, [captureView]);
+  /** `fn` unless an export view is on screen (see `showingCaptureView`). */
+  const unlessCaptureView = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
+    if (!showingCaptureView.current) fn(...args);
+  };
   const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, viewMode, orbit, view, holdRender, captureId, captureView, sceneChildren]);
   const revisionRef = useRef(revision);
   revisionRef.current = revision;
@@ -568,6 +582,7 @@ export function ProcessEditor({
       const problems = viewRequestProblems(request, { requireMode3d: true });
       if (problems.length) throw new ImageExportError(`invalid export view: ${problems.join('; ')}`);
       if (request) {
+        showingCaptureView.current = true;
         setCaptureView(resolveShownView(request));
       }
       try {
@@ -1185,23 +1200,23 @@ export function ProcessEditor({
             <ProcessSceneView
               scene={state.scene}
               zoom={shown.zoom}
-              onZoomChange={userZoom}
+              onZoomChange={unlessCaptureView(userZoom)}
               target={shown.target}
-              onTargetChange={userTarget}
+              onTargetChange={unlessCaptureView(userTarget)}
               forcePan={spacePan}
               pose={shown.pose}
-              onPoseChange={(p) => {
+              onPoseChange={unlessCaptureView((p: IsoPose) => {
                 userMovedView.current = true;
                 cameraDirty.current = true;
                 setPose(p);
-              }}
+              })}
               viewMode={shown.mode}
               onViewModeChange={userViewMode}
               orbit={shown.orbit}
-              onOrbitChange={(o) => {
+              onOrbitChange={unlessCaptureView((o: OrbitPose) => {
                 userMovedView.current = true;
                 setOrbit(o);
-              }}
+              })}
               orbitAnimationKey={orbitTurns}
               showControls={false}
               cursor={cursor}

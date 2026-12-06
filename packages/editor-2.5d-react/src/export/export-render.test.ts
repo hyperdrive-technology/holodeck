@@ -12,7 +12,7 @@ import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CHROMIUM } from '../test-support/chromium';
 import { artifactsDir } from '../visual/io';
-import { collectPageLog, launchRenderBrowser, startHarness, waitForRendered, type Harness } from '../test-support/render-harness';
+import { collectPageLog, launchRenderBrowser, settle, startHarness, waitForRendered, type Harness } from '../test-support/render-harness';
 
 let harness: Harness;
 let browser: Browser;
@@ -147,6 +147,59 @@ describe.skipIf(!CHROMIUM)('ProcessEditor.exportImage (tiled PNG)', () => {
       const b = await run(page, { scale: 1.5, tileSize: 512 });
       expect(a).toMatchObject({ width: 960, height: 600 });
       expect(b.png === a.png).toBe(true);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('exports from a requested view (3D from behind, 2D) and gives the user their view back (holodeck#354)', async () => {
+    const { page, logs } = await open('mode=run');
+    try {
+      const mode = () => page.locator('[data-view-mode]').first().getAttribute('data-view-mode');
+      // The user turned the view first (Q): their iso pose is off home and the editor's stored
+      // 3D orbit is stale. Neither may leak into, or be overwritten by, the export views.
+      const home = (await page.locator('canvas').screenshot()).toString('base64');
+      await page.getByTestId('process-editor').focus();
+      await page.keyboard.press('q');
+      await settle(page);
+      const before = (await page.locator('canvas').screenshot()).toString('base64');
+      expect((await diff(page, before, home)).mean).toBeGreaterThan(3); // Q really turned it
+      const plain = await run(page, { scale: 1, tileSize: 1024 });
+      const behind = await run(page, { scale: 1, tileSize: 1024, view: { mode: '3d', yaw: Math.PI / 4 + Math.PI, elevation: 0.5 } });
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-3d-behind.png'), Buffer.from(behind.png, 'base64'));
+      expect(behind).toMatchObject({ width: PANE.width, height: PANE.height });
+      const d3 = await diff(page, behind.png, plain.png);
+      expect(d3.contentA, logs.join('\n')).toBeGreaterThan(0.02); // a real picture
+      expect(d3.mean, JSON.stringify(d3)).toBeGreaterThan(3); // and a different one
+      const top = await run(page, { scale: 1, tileSize: 1024, view: { mode: '2d' } });
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-2d.png'), Buffer.from(top.png, 'base64'));
+      expect((await diff(page, top.png, plain.png)).mean).toBeGreaterThan(3);
+      // The user's own view is back (after the canvas animates back): same mode, same picture as before the exports.
+      await settle(page);
+      expect(await mode()).toBe('iso');
+      const after = (await page.locator('canvas').screenshot()).toString('base64');
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-after.png'), Buffer.from(after, 'base64'));
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-before.png'), Buffer.from(before, 'base64'));
+      const back = await diff(page, after, before);
+      expect(back.mean, JSON.stringify(back)).toBeLessThan(1);
+      // An export without a view after them is the plain view again.
+      const again = await run(page, { scale: 1, tileSize: 1024 });
+      expect((await diff(page, again.png, plain.png)).mean).toBeLessThan(0.5);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('rejects an invalid export view with every problem, and the next export still works', async () => {
+    const { page } = await open('mode=run');
+    try {
+      const message = await page.evaluate(() =>
+        (window as unknown as { __export: { error(o: unknown): Promise<string | null> } }).__export.error({ view: { mode: 'iso', elevation: 0.5, zoom: 2 } }),
+      );
+      expect(message).toMatch(/^ImageExportError: invalid export view: /);
+      expect(message).toContain('view.zoom: unknown field');
+      expect(message).toContain('view.elevation: only for mode "3d"');
+      expect(await run(page, { scale: 1, tileSize: 1024 })).toMatchObject({ width: PANE.width });
     } finally {
       await page.close();
     }
