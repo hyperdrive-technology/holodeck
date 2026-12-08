@@ -169,7 +169,7 @@ describe.skipIf(!CHROMIUM)('ProcessEditor.exportImage (tiled PNG)', () => {
       writeFileSync(path.join(artifactsDir('render'), 'export-view-3d-behind.png'), Buffer.from(behind.png, 'base64'));
       expect(behind).toMatchObject({ width: PANE.width, height: PANE.height });
       const d3 = await diff(page, behind.png, plain.png);
-      expect(d3.contentA, logs.join('\n')).toBeGreaterThan(0.02); // a real picture
+      expect(d3.contentA, logs.join('\n')).toBeGreaterThan(0.01); // a real picture (0.018 measured after #387: a perspective plant is small in the frame; blank = 0)
       expect(d3.mean, JSON.stringify(d3)).toBeGreaterThan(3); // and a different one
       const top = await run(page, { scale: 1, tileSize: 1024, view: { mode: '2d' } });
       writeFileSync(path.join(artifactsDir('render'), 'export-view-2d.png'), Buffer.from(top.png, 'base64'));
