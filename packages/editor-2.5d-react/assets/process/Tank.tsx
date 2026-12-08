@@ -101,8 +101,9 @@ const _cam = createCameraFacingInput();
  * faces the camera (cutaway-facing.ts). Writes `rotation.y` directly: no
  * React state, no re-render, no invalidate. The camera rigs' useFrame runs
  * first (they mount first, so they subscribe first; same as FloorText in
- * Label.tsx), so the turn always matches the frame being drawn, and a still
- * camera renders no frame, so the rendered signal settles as before.
+ * Label.tsx), so the turn always matches the frame being drawn. R3F redraws
+ * every frame (frameloop "always"); the hook only writes rotation.y and
+ * causes no re-render.
  */
 function useCutawayFacing() {
   const ref = useRef<Group>(null);

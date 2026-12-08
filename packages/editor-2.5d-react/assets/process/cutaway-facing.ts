@@ -75,15 +75,21 @@ export interface CameraFacingInput {
 }
 
 /**
- * Fill `out` from a three camera. The rigs set position + quaternion (lookAt)
- * but do not always refresh `matrixWorld` before the frame renders, so the
- * axes come from the quaternion. Cameras here have no parent (world = local).
+ * Fill `out` from a three camera, in WORLD space (vessel positions are world,
+ * so a camera under a rotated parent rig must not be read in local space).
+ * `updateMatrixWorld()` refreshes the camera and its parents (the rigs set
+ * position + quaternion and do not always refresh `matrixWorld` before the
+ * frame renders); position is matrixWorld elements 12-14, the backward axis
+ * is column 2 (8-10) and the up axis column 1 (4-6), both normalised.
+ * Allocation-free once `out` holds Vector3s.
  */
 export function readCameraFacing(camera: Camera, out: CameraFacingInput): CameraFacingInput {
   const persp = (camera as PerspectiveCamera).isPerspectiveCamera === true;
-  out.position = camera.position;
-  out.back = (out.back instanceof Vector3 ? out.back : new Vector3()).set(0, 0, 1).applyQuaternion(camera.quaternion);
-  out.up = (out.up instanceof Vector3 ? out.up : new Vector3()).set(0, 1, 0).applyQuaternion(camera.quaternion);
+  camera.updateMatrixWorld();
+  const e = camera.matrixWorld.elements;
+  out.position = (out.position instanceof Vector3 ? out.position : new Vector3()).set(e[12]!, e[13]!, e[14]!);
+  out.back = (out.back instanceof Vector3 ? out.back : new Vector3()).set(e[8]!, e[9]!, e[10]!).normalize();
+  out.up = (out.up instanceof Vector3 ? out.up : new Vector3()).set(e[4]!, e[5]!, e[6]!).normalize();
   out.perspective = persp;
   out.fovDeg = persp ? (camera as PerspectiveCamera).fov : 0;
   return out;

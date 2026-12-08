@@ -1,4 +1,4 @@
-import { Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Group, Matrix4, OrthographicCamera, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { cameraOffset } from '../../src/iso/pan';
 import { initialIsoPose, lerpPose, rotatePose, toggleTopDown, type IsoPose } from '../../src/iso/pose';
@@ -234,5 +234,26 @@ describe('cutaway facing: perspective (3D)', () => {
     const turn = cutawayWorldTurn(cam, cam.position.x, cam.position.z);
     expect(Number.isFinite(turn)).toBe(true);
     expect(angleDiff(turn, yawToWallAngle(0.7) - HOME_CAMERA_WALL_ANGLE)).toBeLessThan(1e-9);
+  });
+});
+
+describe('cutaway facing: camera under a rotated parent rig (world space)', () => {
+  it('gives the same turn as the equivalent unparented camera', () => {
+    const flat = new OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
+    flat.position.set(10, 8, 10);
+    flat.lookAt(0, 0, 0);
+    const rig = new Group();
+    rig.rotation.y = Math.PI;
+    const child = new OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
+    rig.add(child);
+    // Local pose that lands on world (10, 8, 10) looking at the origin.
+    child.position.set(-10, 8, -10);
+    child.lookAt(-0, 0, -0);
+    rig.updateMatrixWorld(true);
+    const a = readCameraFacing(flat, createCameraFacingInput());
+    const b = readCameraFacing(child, createCameraFacingInput());
+    expect(b.position.x).toBeCloseTo(10);
+    expect(b.position.z).toBeCloseTo(10);
+    expect(cutawayWorldTurn(b, 0, 0)).toBeCloseTo(cutawayWorldTurn(a, 0, 0));
   });
 });
