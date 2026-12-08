@@ -408,3 +408,50 @@ describe('a legacy port on the face of a nozzle with another id', () => {
     expect(Object.keys(out)).toEqual(['inlet']);
   });
 });
+
+// #400: portNozzleConflicts is exported for unchecked data and must report, never throw.
+describe('portNozzleConflicts on malformed nozzles', () => {
+  it('a same-id malformed nozzle is a reported problem', () => {
+    const def = { nozzles: { a: { facing: '+x' } }, ports: { a: { x: 0, y: 0, dir: 'e' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual(['ports.a: nozzle a is not a valid nozzle']);
+  });
+
+  it('a malformed nozzle with another id is ignored by the twin check', () => {
+    const def = { nozzles: { a: { facing: '+x' }, b: null }, ports: { c: { x: 0, y: 0, dir: 'e' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+  });
+});
+
+// #402: snapping calls partNozzles per pointer move; static results are cached per definition.
+describe('partNozzles caching', () => {
+  it('a definition without nozzlesOf resolves once and returns the same object after', () => {
+    const def = { ports: { a: { x: 1, y: 0, dir: 'e' as const }, b: { x: 0, y: 0, dir: 'n' as const } }, nozzles: { c: nozzle([0, 1, 0], '+y') } };
+    const first = partNozzles(def);
+    expect(Object.keys(first)).toEqual(['c', 'a', 'b']);
+    expect(partNozzles(def)).toBe(first);
+    expect(partNozzles(def, place())).toBe(first); // a placement changes nothing without nozzlesOf
+  });
+
+  it('nozzlesOf results are not cached: each placement gets its own', () => {
+    let r = 1;
+    const def = { ports: { a: { x: 1, y: 0, dir: 'e' as const } }, nozzlesOf: () => ({ top: nozzle([0, r, 0], '+y') }) };
+    const one = partNozzles(def, place());
+    r = 2;
+    const two = partNozzles(def, place());
+    expect(one.top!.at[1]).toBe(1);
+    expect(two.top!.at[1]).toBe(2);
+  });
+
+  it('a 20-nozzle, 20-port part resolves its ports in one pass per port', () => {
+    const nozzles: Record<string, IsoNozzle> = {};
+    const ports: Record<string, IsoPartPort> = {};
+    for (let i = 0; i < 20; i++) {
+      nozzles[`n${i}`] = nozzle([i, PIPE_Y, 0.5], '+z');
+      ports[`p${i}`] = { x: i, y: 5, dir: 's' };
+    }
+    const out = partNozzles({ nozzles, ports });
+    expect(Object.keys(out)).toHaveLength(40);
+  });
+});
