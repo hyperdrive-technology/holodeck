@@ -66,7 +66,7 @@ declare module '@holodeck/editor-2.5d-react/contracts' {
     y: number;
     dir: 'n' | 'e' | 's' | 'w';
   }
-  export function gridPortOfNozzle(nozzle: IsoNozzle, origin?: IsoPartOrigin): IsoPartPort | null;
+  export function gridPortOfNozzle(nozzle: IsoNozzle, origin?: IsoPartOrigin, scale?: number): IsoPartPort | null;
   export function nozzleMapProblems(nozzles: unknown, where?: string): string[];
   export function partConnectionProblems(item: Record<string, unknown>): string[];
   export function pipeSizeOfRadius(radius: number): PipeSize | undefined;
