@@ -246,9 +246,9 @@ export function partNozzles(
   if (ports.length === 0 && !computed && def.nozzles) return def.nozzles;
   const out: Record<string, IsoNozzle> = { ...computed };
   for (const [id, nozzle] of statics) setOwn(out, id, nozzle);
-  const taken = Object.values(out).map((n) => impliedPort(n, def.origin, s));
+  const taken = Object.values(out);
   for (const [id, port] of ports) {
-    if (!isObj(port) || taken.some((t) => t && samePort(t, port))) continue;
+    if (!isObj(port) || taken.some((n) => sameFace(n, port, def.origin, s))) continue;
     setOwn(out, id, nozzleOfGridPort(port, def.origin, s));
   }
   return out;
@@ -266,6 +266,26 @@ function impliedPort(nozzle: IsoNozzle, origin: IsoPartDefinition['origin'], sca
 
 function samePort(a: IsoPartPort, b: IsoPartPort): boolean {
   return a.x === b.x && a.y === b.y && a.dir === b.dir;
+}
+
+/**
+ * Whether a legacy port is the same face as a nozzle: the face `partNozzles`
+ * would make of the port (`nozzleOfGridPort`) has the nozzle's facing and,
+ * as drawn (scaled), its position within 1e-6. Not the grid projection: a
+ * flange at x 0.75 and a port at node 0 heading east share a grid port but are
+ * different faces. Inline (`'pipe-axis'`) parts keep their explicit rule: a
+ * centre port is the through-pipe end of the inline nozzle with its heading.
+ */
+function sameFace(nozzle: unknown, port: IsoPartPort, origin: IsoPartDefinition['origin'], scale: number): boolean {
+  if (!isObj(nozzle) || !Array.isArray(nozzle.at)) return false;
+  const n = nozzle as unknown as IsoNozzle;
+  if (origin === 'pipe-axis') {
+    const implied = impliedPort(n, origin, scale);
+    return !!implied && samePort(implied, port);
+  }
+  const legacy = nozzleOfGridPort(port, origin, scale);
+  if (legacy.facing !== n.facing) return false;
+  return [0, 1, 2].every((i) => Math.abs((n.at[i]! - legacy.at[i]!) * scale) < 1e-6);
 }
 
 /** Own data property, even for `__proto__` (a JSON part package can declare that id; #395). */
@@ -305,10 +325,10 @@ export function portNozzleConflicts(
     }
   }
   // #396: a port with no nozzle of its id on the face of a nozzle with another id is one connection under two names.
-  const implied = Object.entries(def.nozzles ?? {}).map(([id, n]) => [id, isObj(n) ? impliedPort(n, def.origin, s) : null] as const);
+  const nozzles = Object.entries(def.nozzles ?? {});
   for (const [id, port] of Object.entries(def.ports ?? {})) {
     if (hasOwn(def.nozzles, id) || !isObj(port)) continue;
-    const twin = implied.find(([, p]) => p && samePort(p, port as IsoPartPort));
+    const twin = nozzles.find(([, n]) => sameFace(n, port as IsoPartPort, def.origin, s));
     if (twin) out.push(`ports.${id.slice(0, 48)} is on the face of nozzle ${twin[0]}: give the port the nozzle's id, or drop it`);
   }
   return out;

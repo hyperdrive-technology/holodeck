@@ -381,6 +381,28 @@ describe('a legacy port on the face of a nozzle with another id', () => {
     expect(portNozzleConflicts({ origin: 'pipe-axis', nozzles: { out }, ports: { in: { x: 0, y: 0, dir: 'w' } } })).toEqual([]);
   });
 
+  // GPT review of #398: compare faces, not their grid projection.
+  it('distinct faces that share a grid projection are both kept and not a conflict', () => {
+    const flange = nozzle([0.75, PIPE_Y, 0], '+x'); // projects to node (0, 0) heading e, like the port
+    const ports = { in: { x: 0, y: 0, dir: 'e' as const } };
+    expect(gridPortOfNozzle(flange)).toEqual(ports.in);
+    expect(portNozzleConflicts({ nozzles: { flange }, ports })).toEqual([]);
+    expect(Object.keys(partNozzles({ nozzles: { flange }, ports }))).toEqual(['flange', 'in']);
+    expect(Object.keys(partNozzles({ ports, nozzlesOf: () => ({ flange }) }, place()))).toEqual(['flange', 'in']);
+  });
+
+  it('a nozzle at another pipe height on the same node is a distinct face', () => {
+    const small = nozzle([0, pipeAxisY('DN25'), 0], '+x', 'DN25');
+    const ports = { in: { x: 0, y: 0, dir: 'e' as const } };
+    expect(portNozzleConflicts({ nozzles: { small }, ports })).toEqual([]);
+    expect(Object.keys(partNozzles({ nozzles: { small }, ports }))).toEqual(['small', 'in']);
+  });
+
+  it('the same face on a scaled part is still one connection', () => {
+    const inlet2 = nozzle([0.5, PIPE_Y / 2, 0], '+x'); // drawn at [1, PIPE_Y, 0] at scale 2
+    expect(portNozzleConflicts({ scale: 2, nozzles: { inlet2 }, ports: { in: { x: 1, y: 0, dir: 'e' } } })).toHaveLength(1);
+  });
+
   it('is not surfaced twice when a nozzlesOf result puts a nozzle on its face', () => {
     const out = partNozzles({ ports: { in: { x: 1, y: 0, dir: 'e' } }, nozzlesOf: () => ({ inlet }) }, place());
     expect(Object.keys(out)).toEqual(['inlet']);
