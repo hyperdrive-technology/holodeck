@@ -30,6 +30,7 @@ export {
   isIsoTheme,
   isParamSpec,
   ISO_PART_ORIGINS,
+  partConnectionProblems,
 } from './registry/kinds';
 export type {
   IsoAnimNode,
@@ -43,6 +44,35 @@ export type {
   IsoTheme,
 } from './registry/types';
 export { HOLODECK_STYLE, type HolodeckStyle } from '../assets/process/style';
+// Connection contract: nozzles (3D pipe connection points) and pipe sizes.
+export {
+  DEFAULT_PIPE_SIZE,
+  MAX_NOZZLE_OFFSET,
+  NOZZLE_ENDS,
+  NOZZLE_FACINGS,
+  NOZZLE_ROLES,
+  PIPE_SIZES,
+  PIPE_SIZE_IDS,
+  facingVector,
+  gridPortOfNozzle,
+  isPipeSize,
+  nozzleMapProblems,
+  nozzleOfGridPort,
+  nozzleProblems,
+  nozzleWorld,
+  partNozzles,
+  pipeAxisY,
+  pipeSizeOfRadius,
+  placementNozzlesWorld,
+  portNozzleConflicts,
+  type IsoNozzle,
+  type IsoNozzles,
+  type NozzleEnd,
+  type NozzleFacing,
+  type NozzleRole,
+  type NozzleWorld,
+  type PipeSize,
+} from './registry/nozzles';
 // Built-in animators and the pure planner: library packages drive their GLBs'
 // anim nodes with the real animators in tests (no renderer, no React).
 export { BUILTIN_ISO_ANIMATORS, fractionOf } from './anim/animators';

@@ -11,6 +11,7 @@ import type { HolodeckStyle } from '../../assets/process/style';
 import type { FittingParams } from '../../assets/process/fitting-params';
 import type { TankParams } from '../../assets/process/tank-params';
 import type { IsoPlacement } from '../iso/scene';
+import type { IsoNozzle } from './nozzles';
 import type { PipeRunSpec } from '../iso/pipe-runs';
 import type { ConnectorPath } from '../objects/connector';
 
@@ -166,6 +167,21 @@ export interface IsoPartDefinition extends Contribution {
    * (see `cutout` and routing/vessel-ports.ts).
    */
   ports?: Record<string, IsoPartPort>;
+  /**
+   * Where pipes connect, in 3D, with a size (registry/nozzles.ts). Model frame:
+   * the GLB's own coordinates (floor at the footprint centre, or the pipe axis
+   * for `origin: 'pipe-axis'`). Data-only, so JSON part packages can declare
+   * them. Where a nozzle and a grid port share an id they must agree
+   * (`portNozzleConflicts`); a part without nozzles exposes its `ports` as
+   * nozzles at pipe height (`partNozzles`).
+   */
+  nozzles?: Readonly<Record<string, IsoNozzle>>;
+  /**
+   * Per-placement nozzles for parametric parts (a vessel whose nozzles move
+   * with its radius and height). Wins over `nozzles`. Must return a valid map;
+   * an invalid one falls back to `nozzles` / `ports`.
+   */
+  nozzlesOf?: (placement: IsoPlacement) => Readonly<Record<string, IsoNozzle>>;
   /**
    * Along-pipe body length (grid cells) when the part sits inline on a pipe,
    * measured along its local x axis. Reroute keeps carried parts this far
