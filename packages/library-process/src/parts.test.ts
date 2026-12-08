@@ -5,10 +5,19 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_ISO_ANIMATORS, ISO_PART_ORIGINS, isIsoPartDefinition, isParamSpec } from '@holodeck/editor-2.5d-react/contracts';
+import {
+  BUILTIN_ISO_ANIMATORS,
+  ISO_PART_ORIGINS,
+  gridPortOfNozzle,
+  isIsoPartDefinition,
+  isParamSpec,
+  nozzleMapProblems,
+  partConnectionProblems,
+  pipeSizeOfRadius,
+} from '@holodeck/editor-2.5d-react/contracts';
 import cloudParts from '../../library-cloud/src/parts.json';
 import { PROCESS_MODELS, PROCESS_MODEL_SLUGS, processModelPath } from './models';
-import { createProcessParts, PROCESS_PART_DEFINITIONS, type ProcessPartDefinition } from './parts';
+import { createProcessParts, nozzlesOfModel, PROCESS_PART_DEFINITIONS, type ProcessPartDefinition } from './parts';
 
 /** Catalog families (docs/assets/process-catalog.md section headings), as palette categories. */
 const CATEGORIES = ['Valves', 'Rotating equipment', 'Heat transfer', 'Separation', 'Vessels', 'Instruments', 'Piping', 'Electrical', 'Site'];
@@ -166,6 +175,42 @@ describe.each(parts)('%s', (_id, part) => {
       // Every on-axis GLB nozzle of an inline part is routable.
       expect(Object.keys(part.ports!).sort()).toEqual(Object.keys(model.ports).sort());
     }
+  });
+});
+
+describe('nozzles (the 3D connection contract)', () => {
+  it.each(parts)('%s: one nozzle per GLB port.* empty, same face and facing, a real pipe size', (_id, part) => {
+    const model = PROCESS_MODELS[slugOf(part)]!;
+    expect(Object.keys(part.nozzles ?? {}).sort()).toEqual(Object.keys(model.ports).sort());
+    for (const [name, port] of Object.entries(model.ports)) {
+      const nozzle = part.nozzles![name]!;
+      expect(nozzle.at).toEqual(port.at);
+      expect(nozzle.facing).toBe(port.facing);
+      // The bore table in parts.ts agrees with the editor's PIPE_SIZES.
+      expect(nozzle.size).toBe(pipeSizeOfRadius(port.radius ?? 0.2));
+    }
+    expect(nozzleMapProblems(part.nozzles ?? {})).toEqual([]);
+    expect(partConnectionProblems(part as unknown as Record<string, unknown>)).toEqual([]);
+  });
+
+  it.each(parts)('%s: every authored grid port is the one its nozzle implies', (_id, part) => {
+    for (const [name, port] of Object.entries(part.ports ?? {})) {
+      const derived = gridPortOfNozzle(part.nozzles![name] as never, part.origin);
+      expect(derived, `port.${name} is floor-routable`).not.toBeNull();
+      expect(part.origin === 'pipe-axis' ? { x: 0, y: 0, dir: derived!.dir } : derived).toEqual(port);
+    }
+  });
+
+  it('survive installation (createProcessParts clones them per host)', () => {
+    const installed = createProcessParts((p) => `https://cdn.test/${p}`);
+    const pump = installed.find((p) => p.id === 'process:pump-dosing')!;
+    expect(pump.nozzles?.in?.size).toBe('DN25');
+    pump.nozzles!.in!.size = 'DN80';
+    expect(PROCESS_PART_DEFINITIONS.find((p) => p.id === 'process:pump-dosing')!.nozzles!.in!.size).toBe('DN25');
+  });
+
+  it('refuses an unknown model', () => {
+    expect(() => nozzlesOfModel('no-such-part')).toThrow('unknown process model');
   });
 });
 

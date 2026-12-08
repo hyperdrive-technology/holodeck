@@ -1,7 +1,21 @@
 import { HOLODECK_KINDS, type ContributionRegistry } from '@holodeck/sdk';
-import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { imageAspectsKey, sceneImageSrcs, subscribeImageAspects } from '../objects/image-aspect';
 import { initialIsoPose, rotatePose, toggleTopDown } from '../iso/pose';
+import {
+  clampZoomFor,
+  effectiveViewMode,
+  isViewMode,
+  orbitFromPose,
+  poseViewMode,
+  resetOrbit,
+  rotateOrbit,
+  switchViewMode,
+  VIEW_MODES,
+  type OrbitPose,
+  type ViewMode,
+} from '../iso/view-mode';
+import { VIEW_MODE_LABELS } from '../iso/IsoCanvas';
 import type { IsoPlacement, IsoSceneFile } from '../iso/scene';
 import type { Vector3Tuple } from 'three';
 import { getDefaultIsoRegistry } from '../registry/default';
@@ -11,7 +25,7 @@ import { EditorLayer } from './EditorLayer';
 import { clampZoom, WHEEL_ZOOM_STEP } from '../iso/pan';
 import { renderState, useRevision } from '../iso/render-signal';
 import { useWebGPUSupport } from '../iso/use-webgpu';
-import { fitView, sceneWorldBox } from './fit';
+import { fitPerspectiveView, fitView, sceneWorldBox } from './fit';
 import { armedPart, hostPlacingAction } from './placing-sync';
 import {
   committedScene,
@@ -40,6 +54,8 @@ import {
   BAR_BTN_BORDER,
   BAR_BTN_DISABLED_BG,
   BAR_BTN_DISABLED_TEXT,
+  BAR_BTN_PRESSED_BG,
+  BAR_BTN_PRESSED_TEXT,
   BAR_BTN_TEXT,
   BAR_MUTED,
   CANVAS_BG,
@@ -150,6 +166,16 @@ export interface ProcessEditorProps {
   /** User zoom / pan / rotate / fit, debounced to the end of the gesture (`CAMERA_CHANGE_DEBOUNCE_MS`). */
   onCameraChange?: (camera: EditorCamera) => void;
   /**
+   * Requested view: `iso` (default), `2d` or `3d` (free perspective camera:
+   * drag to orbit, right-drag / Shift+drag to pan, wheel to dolly; see
+   * iso/view-mode.ts). A change switches the view (animated, keeping the
+   * look-at point). Not part of the document or of `EditorCamera`: hosts keep
+   * it as a per-user preference. The 3D orbit itself is not stored.
+   */
+  viewMode?: ViewMode;
+  /** The user switched the view (bottom bar, shortcuts 1 / 2 / 3 / X). */
+  onViewModeChange?: (mode: ViewMode) => void;
+  /**
    * Arm the place tool for a part from outside (a host library click):
    * the next floor click stamps it. `null` returns to select. Omit to leave
    * the tool to the editor.
@@ -169,6 +195,18 @@ export interface ProcessEditorProps {
    * their own key handling can turn them off and use `editorRef.dispatch`.
    */
   keyboard?: boolean;
+  /**
+   * Extra R3F content rendered inside the canvas after the scene, in world
+   * coordinates (grid cell = 1 world unit, Y up). Hosts use it for layers the
+   * editor knows nothing about, e.g. `@holodeck/physics/react`'s
+   * `<PhysicsLayer>` drawing simulated cartons (docs/DISCRETE_SIM.md). Not
+   * pickable by the editor and not part of the document. A change of this
+   * node's identity counts as a new render revision, so memoise it (a host
+   * that re-creates it every render keeps the rendered signal pending).
+   * Motion inside it (a running simulation) never bumps the revision: pause
+   * it before `exportImage` so every tile shows the same moment (holodeck#335).
+   */
+  sceneChildren?: ReactNode;
 }
 
 /** How many times `exportImage` restarts a capture that live data changed under (holodeck#159). */
@@ -187,6 +225,8 @@ export function ProcessEditor({
   chrome: chromeProp,
   camera,
   onCameraChange,
+  viewMode: viewModeProp,
+  onViewModeChange,
   placing,
   onPlacingChange,
   onPlaced,
@@ -194,6 +234,7 @@ export function ProcessEditor({
   onSelectionChange,
   editorRef,
   keyboard = true,
+  sceneChildren,
 }: ProcessEditorProps) {
   const registry = registryProp ?? getDefaultIsoRegistry();
   const registryVersion = useIsoRegistryVersion(registry);
@@ -206,9 +247,24 @@ export function ProcessEditor({
     () => createEditorState(scene, { registry, readOnly }),
   );
   // A valid `camera` at mount wins over fit-to-scene (see the fit effect below).
-  const initialCamera = useRef(isValidCamera(camera) ? clampCamera(camera) : null);
+  // The requested view at mount is applied directly (no animation): a host
+  // that remembers "2D" or "3D" opens there.
+  const [initialMode] = useState<ViewMode>(() => (isViewMode(viewModeProp) ? viewModeProp : 'iso'));
+  const initialCamera = useRef(isValidCamera(camera) ? clampCamera(camera, initialMode) : null);
   const [zoom, setZoom] = useState(() => initialCamera.current?.zoom ?? 20);
-  const [pose, setPose] = useState(() => (initialCamera.current ? poseFromCamera(initialCamera.current, home) : home));
+  const [pose, setPose] = useState(() => {
+    const base = initialCamera.current ? poseFromCamera(initialCamera.current, home) : home;
+    const ortho = poseViewMode(base);
+    return initialMode !== '3d' && ortho !== initialMode ? toggleTopDown(base, home.radius) : base;
+  });
+  // Applied view mode. `iso` / `2d` defer to the pose (radius 0 = 2D), `3d`
+  // uses `orbit` (iso/view-mode.ts). Later changes of the prop are requests
+  // applied by the effect further down, so a switch always goes through `switchViewMode`.
+  const [viewModeState, setViewModeState] = useState<ViewMode>(initialMode);
+  const viewMode = effectiveViewMode(viewModeState, pose);
+  const [orbit, setOrbit] = useState<OrbitPose>(() => orbitFromPose(pose));
+  // Bumped with an orbit change that should animate (Q / E, reset view; IsoCanvas `orbitAnimationKey`).
+  const [orbitTurns, setOrbitTurns] = useState(0);
   const [target, setTarget] = useState<Vector3Tuple>(() => initialCamera.current?.target ?? sceneTarget(scene, registry));
   const [helpOpen, setHelpOpen] = useState(false);
   const [sideTab, setSideTab] = useState<'parts' | 'layers'>('parts');
@@ -222,7 +278,6 @@ export function ProcessEditor({
   const selectedDef = selected
     ? registry.get<IsoPartDefinition>(HOLODECK_KINDS.isoPart, selected.object)
     : undefined;
-  const topDown = pose.radius < 1e-3;
   const canReroute = !readOnly && Boolean(selected && (selected.object === 'pipe' || selected.object === 'elbow'));
   const parts = useIsoParts(registry);
   const firstPlaceable = parts.find((p) => !p.hideInPalette && p.draw !== 'run')?.id;
@@ -240,14 +295,27 @@ export function ProcessEditor({
     return () => ro.disconnect();
   }, []);
 
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  /** The host controls the view (`viewMode` prop): fits and stored cameras keep it. */
+  const hostViewModeRef = useRef(isViewMode(viewModeProp));
+  hostViewModeRef.current = isViewMode(viewModeProp);
+  /** The home pose in the current view mode: fit and document switches keep 2D in 2D (3D keeps the iso home pose and resets the orbit). */
+  const homeForView = useCallback(() => (viewModeRef.current === '2d' ? toggleTopDown(home, home.radius) : home), [home]);
   /** Zoom + look-at that frame the whole scene at the home pose; null while the canvas is unmeasured. */
   const fitScene = useCallback(
     (target: IsoSceneFile) => {
       if (!view || target.objects.length === 0) return null;
       const box = sceneWorldBox(target, (id) => registry.get<IsoPartDefinition>(HOLODECK_KINDS.isoPart, id));
-      return fitView(box, home, view.w, view.h);
+      // Framed for the view the fit lands on: the iso home, top-down in 2D, or
+      // in 3D the orbit from the home pose with a real perspective fit (holodeck#356).
+      if (viewModeRef.current === '3d') {
+        const { zoom, target } = fitPerspectiveView(box, orbitFromPose(home), view.w, view.h);
+        return { zoom, target };
+      }
+      return fitView(box, homeForView(), view.w, view.h);
     },
-    [view, registry, home],
+    [view, registry, homeForView, home],
   );
 
   // Fit when the scene id first appears (mount, or the host swapping documents).
@@ -282,8 +350,11 @@ export function ProcessEditor({
     setZoom(fit.zoom);
     setTarget(fit.target);
     setFitImageSrcs(sceneImageSrcs(scene.objects));
-    if (sceneChanged) setPose(home);
-  }, [scene.id, hasObjects, fitScene, home, setFitImageSrcs]);
+    if (sceneChanged) {
+      setPose(homeForView());
+      setOrbit(orbitFromPose(home));
+    }
+  }, [scene.id, hasObjects, fitScene, home, homeForView, setFitImageSrcs]);
 
   // Images loading after the fit (holodeck#108): the square guess becomes the
   // real aspect and the bounds change, so refit while the view is still the
@@ -304,17 +375,21 @@ export function ProcessEditor({
     setTarget(fit.target);
   }, [fitAspects, fitScene]);
 
+  const cameraDirty = useRef(false);
   // camera prop -> view (holodeck#100). Declared after the fit effect so a
   // document switch that brings its own camera lands on it, not on the fit.
   // Keyed on the value (and scene id), so an echo of onCameraChange is a no-op.
-  const cameraKey = isValidCamera(camera) ? JSON.stringify(clampCamera(camera)) : '';
-  const viewNow = useRef({ zoom, target, pose });
-  viewNow.current = { zoom, target, pose };
+  // Keyed with the widest (3D) zoom range and clamped for the current view when
+  // applied: a 3D zoom above the ortho range, echoed back by the host, must not
+  // snap the view back to MAX_ZOOM (review of holodeck#353).
+  const cameraKey = isValidCamera(camera) ? JSON.stringify(clampCamera(camera, '3d')) : '';
+  const viewNow = useRef({ zoom, target, pose, viewMode, orbit });
+  viewNow.current = { zoom, target, pose, viewMode, orbit };
   const lastReportedCamera = useRef<EditorCamera | null>(initialCamera.current);
   useEffect(() => {
     if (!cameraKey) return;
-    const next = JSON.parse(cameraKey) as EditorCamera;
     const v = viewNow.current;
+    const next = clampCamera(JSON.parse(cameraKey) as EditorCamera, v.viewMode);
     lastReportedCamera.current = next;
     fittedSceneId.current = sceneForFit.current.id;
     setFittedId(sceneForFit.current.id);
@@ -322,11 +397,55 @@ export function ProcessEditor({
     if (sameCamera(cameraFromView(v.zoom, v.target, v.pose), next)) return;
     setZoom(next.zoom);
     setTarget(next.target);
-    setPose(poseFromCamera(next, home));
+    let nextPose = poseFromCamera(next, home);
+    // A host that controls the view (e.g. a remembered 2D) keeps it over the stored camera's `topDown`.
+    if (hostViewModeRef.current && v.viewMode !== '3d' && poseViewMode(nextPose) !== v.viewMode) nextPose = toggleTopDown(nextPose, home.radius);
+    setPose(nextPose);
+    // In 3D the stored camera has no orbit: look from its pose's direction.
+    if (v.viewMode === '3d') setOrbit(orbitFromPose(nextPose));
   }, [cameraKey, scene.id, home]);
 
+  // View mode switches (bottom bar, shortcuts, the `viewMode` prop). Reads the
+  // latest view from `viewNow` so a shortcut callback never sees stale state.
+  const onViewModeChangeRef = useRef(onViewModeChange);
+  onViewModeChangeRef.current = onViewModeChange;
+  const applyViewMode = useCallback(
+    (next: ViewMode, notify: boolean) => {
+      const v = viewNow.current;
+      const after = switchViewMode({ mode: v.viewMode, pose: v.pose, orbit: v.orbit }, next, home);
+      setViewModeState(next);
+      if (after.mode === v.viewMode) return;
+      setPose(after.pose);
+      setOrbit(after.orbit);
+      setZoom((z) => clampZoomFor(next, z));
+      viewNow.current = { ...v, viewMode: next, pose: after.pose, orbit: after.orbit };
+      cameraDirty.current = true;
+      if (notify) onViewModeChangeRef.current?.(next);
+    },
+    [home],
+  );
+  useEffect(() => {
+    if (!isViewMode(viewModeProp) || viewModeProp === viewNow.current.viewMode) return;
+    applyViewMode(viewModeProp, false);
+  }, [viewModeProp, applyViewMode]);
+  const userViewMode = useCallback(
+    (next: ViewMode) => {
+      userMovedView.current = true;
+      applyViewMode(next, true);
+    },
+    [applyViewMode],
+  );
+  /** Q / E and the rotate buttons: a 90-degree turn of the iso pose, or of the orbit in 3D. */
+  const rotateView = useCallback((direction: 1 | -1) => {
+    userMovedView.current = true;
+    cameraDirty.current = true;
+    if (viewNow.current.viewMode === '3d') {
+      setOrbitTurns((n) => n + 1);
+      setOrbit((o) => rotateOrbit(o, direction));
+    } else setPose((p) => rotatePose(p, direction));
+  }, []);
+
   // view -> onCameraChange, only for user gestures, once the view has been still for a moment.
-  const cameraDirty = useRef(false);
   const onCameraChangeRef = useRef(onCameraChange);
   onCameraChangeRef.current = onCameraChange;
   useEffect(() => {
@@ -350,7 +469,7 @@ export function ProcessEditor({
   // null. A fresh id per export is part of the revision, so every export waits
   // for a frame drawn with the editor overlays hidden, even two back to back.
   const [captureId, setCaptureId] = useState<number | null>(null);
-  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, view, holdRender, captureId]);
+  const revision = useRevision([scene, state, metrics, registry, registryVersion, readOnly, zoom, target, pose, viewMode, orbit, view, holdRender, captureId, sceneChildren]);
   const revisionRef = useRef(revision);
   revisionRef.current = revision;
   const [renderedRevision, setRenderedRevision] = useState<number | null>(null);
@@ -670,21 +789,12 @@ export function ProcessEditor({
       case 'bring-to-front': dispatch({ type: 'z-order', to: 'front' }); return true;
       case 'send-to-back': dispatch({ type: 'z-order', to: 'back' }); return true;
       case 'reroute': dispatch({ type: 'reroute-selected' }); return true;
-      case 'view-rotate-left':
-        cameraDirty.current = true;
-        userMovedView.current = true;
-        setPose((p) => rotatePose(p, 1));
-        return true;
-      case 'view-rotate-right':
-        cameraDirty.current = true;
-        userMovedView.current = true;
-        setPose((p) => rotatePose(p, -1));
-        return true;
-      case 'toggle-2d':
-        cameraDirty.current = true;
-        userMovedView.current = true;
-        setPose((p) => toggleTopDown(p, home.radius));
-        return true;
+      case 'view-rotate-left': rotateView(1); return true;
+      case 'view-rotate-right': rotateView(-1); return true;
+      case 'toggle-2d': userViewMode(viewNow.current.viewMode === '2d' ? 'iso' : '2d'); return true;
+      case 'view-iso': userViewMode('iso'); return true;
+      case 'view-2d': userViewMode('2d'); return true;
+      case 'view-3d': userViewMode('3d'); return true;
       case 'fit': fitRef.current(); return true;
       case 'help': setHelpOpen((open) => !open); return true;
       default: {
@@ -692,7 +802,7 @@ export function ProcessEditor({
         return _never;
       }
     }
-  }, [home.radius]);
+  }, [rotateView, userViewMode]);
 
   useEffect(() => {
     if (!keyboard) return;
@@ -848,7 +958,8 @@ export function ProcessEditor({
     }
     setZoom(fit?.zoom ?? 20);
     setTarget(fit?.target ?? sceneTarget(state.scene, registry));
-    setPose(home);
+    setPose(homeForView());
+    setOrbit(orbitFromPose(home));
   };
   fitRef.current = fitNow;
   const act = useCallback((action: EditorAction) => dispatch(action), []);
@@ -1017,6 +1128,14 @@ export function ProcessEditor({
                 cameraDirty.current = true;
                 setPose(p);
               }}
+              viewMode={viewMode}
+              onViewModeChange={userViewMode}
+              orbit={orbit}
+              onOrbitChange={(o) => {
+                userMovedView.current = true;
+                setOrbit(o);
+              }}
+              orbitAnimationKey={orbitTurns}
               showControls={false}
               cursor={cursor}
               registry={registry}
@@ -1048,6 +1167,7 @@ export function ProcessEditor({
                 onWaypointDragStart={(id, index) => dispatch({ type: 'link-drag-start', id, end: 'via', index })}
                 onWaypointRemove={(id, index) => dispatch({ type: 'waypoint-remove', id, index })}
               />
+              {sceneChildren}
             </ProcessSceneView>
             </div>
           </div>
@@ -1077,25 +1197,22 @@ export function ProcessEditor({
           readOnly={readOnly}
           canUndo={state.past.length > 0}
           canRedo={state.future.length > 0}
-          topDown={topDown}
+          viewMode={viewMode}
           canReroute={canReroute}
           onReroute={() => dispatch({ type: 'reroute-selected' })}
           count={state.scene.objects.length}
           onNew={() => dispatch({ type: 'new-document' })}
           onUndo={() => dispatch({ type: 'undo' })}
           onRedo={() => dispatch({ type: 'redo' })}
-          onZoomIn={() => userZoom(clampZoom(zoom * WHEEL_ZOOM_STEP))}
-          onZoomOut={() => userZoom(clampZoom(zoom / WHEEL_ZOOM_STEP))}
+          onZoomIn={() => userZoom(clampZoomFor(viewMode, zoom * WHEEL_ZOOM_STEP))}
+          onZoomOut={() => userZoom(clampZoomFor(viewMode, zoom / WHEEL_ZOOM_STEP))}
           onFit={fitNow}
-          onRotate={(dir) => {
+          onRotate={rotateView}
+          onViewMode={userViewMode}
+          onResetView={() => {
             userMovedView.current = true;
-            cameraDirty.current = true;
-            setPose((p) => rotatePose(p, dir));
-          }}
-          onToggle2d={() => {
-            userMovedView.current = true;
-            cameraDirty.current = true;
-            setPose((p) => toggleTopDown(p, home.radius));
+            setOrbitTurns((n) => n + 1);
+            setOrbit(resetOrbit(viewNow.current.orbit, viewNow.current.pose));
           }}
           onHelp={() => setHelpOpen((open) => !open)}
         /> : null}
@@ -1192,7 +1309,7 @@ function BottomBar({
   zoom,
   canUndo,
   canRedo,
-  topDown,
+  viewMode,
   canReroute,
   count,
   readOnly,
@@ -1204,13 +1321,14 @@ function BottomBar({
   onZoomOut,
   onFit,
   onRotate,
-  onToggle2d,
+  onViewMode,
+  onResetView,
   onHelp,
 }: {
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
-  topDown: boolean;
+  viewMode: ViewMode;
   canReroute: boolean;
   count: number;
   readOnly: boolean;
@@ -1222,7 +1340,8 @@ function BottomBar({
   onZoomOut: () => void;
   onFit: () => void;
   onRotate: (direction: 1 | -1) => void;
-  onToggle2d: () => void;
+  onViewMode: (mode: ViewMode) => void;
+  onResetView: () => void;
   onHelp: () => void;
 }) {
   return (
@@ -1257,9 +1376,30 @@ function BottomBar({
       <BarBtn onClick={onZoomOut}>−</BarBtn>
       <span style={{ width: 48, textAlign: 'center', color: BAR_MUTED }}>{Math.round(zoom)}</span>
       <BarBtn onClick={onZoomIn}>+</BarBtn>
-      <BarBtn onClick={() => onRotate(1)}>rotate L</BarBtn>
-      <BarBtn onClick={() => onRotate(-1)}>rotate R</BarBtn>
-      <BarBtn onClick={onToggle2d}>{topDown ? '2.5D' : '2D'}</BarBtn>
+      <div role="group" aria-label="View" data-testid="view-mode" data-view-mode={viewMode} style={{ display: 'flex', gap: 0 }}>
+        {VIEW_MODES.map((m, i) => (
+          <BarBtn
+            key={m}
+            onClick={() => onViewMode(m)}
+            pressed={viewMode === m}
+            title={VIEW_MODE_TITLES[m]}
+            segment={i === 0 ? 'first' : i === VIEW_MODES.length - 1 ? 'last' : 'middle'}
+            testId={`view-mode-${m}`}
+          >
+            {VIEW_MODE_LABELS[m]}
+          </BarBtn>
+        ))}
+      </div>
+      {viewMode === '3d' ? (
+        <BarBtn onClick={onResetView} title="Back to the direction 3D was entered from">
+          reset view
+        </BarBtn>
+      ) : (
+        <>
+          <BarBtn onClick={() => onRotate(1)}>rotate L</BarBtn>
+          <BarBtn onClick={() => onRotate(-1)}>rotate R</BarBtn>
+        </>
+      )}
       <span data-testid="item-count" style={{ marginLeft: 'auto', color: BAR_MUTED }}>
         {count} items
       </span>
@@ -1270,15 +1410,31 @@ function BottomBar({
   );
 }
 
+const VIEW_MODE_TITLES: Record<ViewMode, string> = {
+  iso: 'Isometric view (1)',
+  '2d': 'Top-down 2D view (2)',
+  '3d': '3D free camera: drag to orbit, right-drag or Shift+drag to pan, wheel to dolly (3)',
+};
+
+const SEGMENT_RADIUS: Record<'first' | 'middle' | 'last', string> = { first: '4px 0 0 4px', middle: '0', last: '0 4px 4px 0' };
+
 function BarBtn({
   onClick,
   disabled,
   title,
+  pressed,
+  segment,
+  testId,
   children,
 }: {
   onClick: () => void;
   disabled?: boolean;
   title?: string;
+  /** Toggle state (segmented view toggle); sets aria-pressed. */
+  pressed?: boolean;
+  /** Part of a segmented control: corners and shared borders. */
+  segment?: 'first' | 'middle' | 'last';
+  testId?: string;
   children: string;
 }) {
   return (
@@ -1287,12 +1443,15 @@ function BarBtn({
       title={title}
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={pressed}
+      data-testid={testId}
       style={{
-        border: `1px solid ${BAR_BTN_BORDER}`,
-        background: disabled ? BAR_BTN_DISABLED_BG : BAR_BTN_BG,
-        color: disabled ? BAR_BTN_DISABLED_TEXT : BAR_BTN_TEXT,
+        border: `1px solid ${pressed ? BAR_BTN_PRESSED_BG : BAR_BTN_BORDER}`,
+        background: pressed ? BAR_BTN_PRESSED_BG : disabled ? BAR_BTN_DISABLED_BG : BAR_BTN_BG,
+        color: pressed ? BAR_BTN_PRESSED_TEXT : disabled ? BAR_BTN_DISABLED_TEXT : BAR_BTN_TEXT,
         padding: '6px 10px',
-        borderRadius: 4,
+        borderRadius: segment ? SEGMENT_RADIUS[segment] : 4,
+        marginLeft: segment && segment !== 'first' ? -1 : undefined,
         cursor: disabled ? 'default' : 'pointer',
         font: FONT,
       }}

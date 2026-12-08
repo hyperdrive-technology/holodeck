@@ -46,14 +46,14 @@ To register it for a client (`.mcp.json`, project scope):
 |---|---|---|
 | `holodeck_info` | read | Root, tier, installed engines, packages and providers |
 | `parts_list` | read | Library search (same matching as the studio sidebar), paged |
-| `parts_get` | read | One part's contract: params (type, default, range, options), ports, anim nodes, footprint |
+| `parts_get` | read | One part's contract: params (type, default, range, options), ports, anim nodes, footprint; for simulated (discrete) parts also `simulation`: live inputs and the `holodeck.physics` outputs (`<placementId>.<output>`) to bind |
 | `scene_list` | read | `.holodeck.json` files under the root |
 | `scene_open` | read | Validate a document and make it the default for later calls |
 | `scene_get` | read | Summary or full JSON, optionally only some objects; returns the `etag` |
 | `scene_validate` | read | Studio import checks on a file or a JSON value |
 | `scene_export` | read (author to write `out`) | Validated document JSON or the components CSV |
 | `scene_render` | read (author to write `out`) | PNG of the document as the studio draws it (headless Chromium + WebGPU), returned as image content |
-| `scene_new` | author | Empty document or the playground starter (bound `holodeck.sim` connection) |
+| `scene_new` | author | Empty document, the playground starter (bound `holodeck.sim` connection) or `packaging-line` (discrete parts with physics; `scene_render` draws it after a fixed 30 s simulation preroll) |
 | `scene_add_object` | author | Place a part (palette defaults; inline parts attach to pipes); run parts from `x,y` to `to` |
 | `scene_update_params` | author | Params (`null` = back to default) and placement fields (`fillColor`, `opacity`, `meta`...) |
 | `scene_move` | author | Move like a canvas drag (attached pipes follow) and/or rotate in quarter turns |

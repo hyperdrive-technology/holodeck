@@ -135,7 +135,7 @@ fails when a skill names a `_common` helper, part or file that no longer exists.
 
 ## Build and verify
 
-Run from `packages/library-process` with Node 26.13.0 and pnpm 12.16.1. Build
+Run from `packages/library-process` with Node 26.14.0 and pnpm 12.16.1. Build
 the sibling `holodeck-sdk/ts` first, then `pnpm install --frozen-lockfile`.
 
 ```sh

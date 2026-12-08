@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
-import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera } from 'three';
+import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera, type PerspectiveCamera } from 'three';
 import { HOLODECK_KINDS } from '@holodeck/sdk';
 import { Pipe } from '../../assets/process';
 import { PIPE_RADIUS, pipePose } from '../../assets/process/pipe-math';
@@ -633,13 +633,82 @@ function floorPoint(camera: Camera, size: { width: number; height: number }, px:
  * World units per CSS pixel of vertical screen motion. An orthographic
  * camera's zoom is px per world unit along its own axes; world +Y projects
  * onto screen-up by the camera up vector's Y (cos of the elevation angle,
- * ~0.816 for the true-isometric rig).
+ * ~0.816 for the true-isometric rig). A perspective camera (3D view) has no
+ * single scale: pass the view height and the point being dragged, and a
+ * small vertical step at that point is projected to measure it exactly.
  */
-export function heightPerPixel(camera: Camera): number {
-  const zoom = (camera as { zoom?: number }).zoom ?? 1;
+export function heightPerPixel(camera: Camera, viewHeight = 0, at?: Vector3): number {
   camera.updateMatrixWorld();
   const upY = camera.matrixWorld.elements[5];
+  if ((camera as PerspectiveCamera).isPerspectiveCamera && viewHeight > 0 && at) {
+    const step = 0.01;
+    const a = at.clone().project(camera);
+    const b = at.clone().setY(at.y + step).project(camera);
+    // NDC spans 2 units over the view height. Seen almost straight down a vertical step barely
+    // moves on screen; floor it like the ortho branch (5% of the scale at that depth).
+    const depth = Math.max(1e-3, -at.clone().applyMatrix4(camera.matrixWorldInverse).z);
+    const scale = viewHeight / (2 * depth * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360));
+    const pxPerUnitY = Math.max((Math.abs(b.y - a.y) * viewHeight) / 2 / step, 0.05 * scale);
+    return 1 / Math.max(1e-6, pxPerUnitY);
+  }
+  const zoom = (camera as { zoom?: number }).zoom ?? 1;
   return 1 / Math.max(1e-6, zoom * Math.max(0.05, Math.abs(upY)));
+}
+
+/**
+ * Height of the point on the vertical line through world (`wx`, `wz`) that
+ * sits under the pointer (`px`, `py` CSS px from the canvas's top-left), or
+ * null when that is undefined (the line is seen end-on, i.e. straight down,
+ * or lies behind the camera). Used by the height handle in the 3D view
+ * (holodeck#357): a perspective camera has no single px-per-unit scale (it
+ * grows as the handle rises towards the camera), so a screen-delta times the
+ * scale at the grab point drifts on long drags. Solving for the height under
+ * the cursor keeps the handle on the cursor for any drag length.
+ *
+ * How: the line projects to a straight screen line (perspective keeps lines
+ * straight). Take the point Q on it closest to the pointer, cast the ray
+ * through Q and hit the vertical plane that contains the line and faces the
+ * camera; since Q is on the line's projection, the hit is on the line.
+ * `nearY` is a height near the handle, so the two points measured are in front
+ * of the camera.
+ */
+export function heightUnderPointer(
+  camera: Camera,
+  size: { width: number; height: number },
+  px: number,
+  py: number,
+  wx: number,
+  wz: number,
+  nearY = 0,
+): number | null {
+  if (size.width < 1 || size.height < 1) return null;
+  camera.updateMatrixWorld();
+  const toScreen = (y: number): [number, number] | null => {
+    const p = new Vector3(wx, y, wz);
+    if (p.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return null; // behind the camera
+    p.project(camera);
+    return [((p.x + 1) / 2) * size.width, ((1 - p.y) / 2) * size.height];
+  };
+  const a = toScreen(nearY);
+  const b = toScreen(nearY + 1);
+  if (!a || !b) return null;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  // Under 2 px per world unit the line is nearly a dot (seen from straight above): no stable answer.
+  if (len2 < 4) return null;
+  const t = ((px - a[0]) * dx + (py - a[1]) * dy) / len2;
+  const qx = a[0] + t * dx;
+  const qy = a[1] + t * dy;
+  const ray = new Raycaster();
+  ray.setFromCamera(new Vector2((qx / size.width) * 2 - 1, -(qy / size.height) * 2 + 1), camera);
+  const camPos = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+  const normal = new Vector3(camPos.x - wx, 0, camPos.z - wz);
+  if (normal.lengthSq() < 1e-12) return null;
+  normal.normalize();
+  const hit = new Vector3();
+  if (!ray.ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(normal, new Vector3(wx, 0, wz)), hit)) return null;
+  return hit.y;
 }
 
 /**
@@ -667,7 +736,8 @@ function ResizeHandles({
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
   const gl = useThree((s) => s.gl);
-  const grab = useRef<{ handle: ResizeHandle; clientY: number; value: number } | null>(null);
+  /** `axisY`: height under the pointer at the grab (3D view only, see `heightUnderPointer`); null = screen-delta drag. */
+  const grab = useRef<{ handle: ResizeHandle; clientY: number; value: number; axisY: number | null } | null>(null);
 
   useEffect(() => {
     if (!active) {
@@ -684,7 +754,16 @@ function ResizeHandles({
         const hit = floorPoint(camera, size, event.clientX - rect.left, event.clientY - rect.top);
         if (hit) onMove(Math.hypot(hit.x - wx, hit.z - wz));
       } else {
-        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera));
+        if (g.axisY !== null) {
+          // 3D: the height under the cursor, offset by where on the handle the grab was.
+          const rect = canvas.getBoundingClientRect();
+          const y = heightUnderPointer(camera, size, event.clientX - rect.left, event.clientY - rect.top, wx, wz, g.axisY);
+          if (y !== null) {
+            onMove(g.value + (y - g.axisY));
+            return;
+          }
+        }
+        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera, size.height, new Vector3(wx, g.value, wz)));
       }
     };
     const up = () => {
@@ -708,7 +787,12 @@ function ResizeHandles({
     if (event.button !== 0) return;
     claimPointer(event.nativeEvent);
     event.stopPropagation();
-    grab.current = { handle, clientY: event.nativeEvent.clientY, value };
+    let axisY: number | null = null;
+    if (handle === 'height' && (camera as PerspectiveCamera).isPerspectiveCamera) {
+      const rect = gl.domElement.getBoundingClientRect();
+      axisY = heightUnderPointer(camera, size, event.nativeEvent.clientX - rect.left, event.nativeEvent.clientY - rect.top, wx, wz, topY);
+    }
+    grab.current = { handle, clientY: event.nativeEvent.clientY, value, axisY };
     onStart(object.id, handle);
   };
   return (

@@ -80,6 +80,47 @@ A part definition needs no React `component`. Without one it renders through `Da
 - `heightParam`: a declared number param that lifts the model by that many world units above its
   `origin`, per placement (mounted instruments on the floor, a pipe top or a nozzle).
 
+## Nozzles (pipe connection points)
+
+Where pipes connect to a part, in 3D, with a size (`src/registry/nozzles.ts`, exported from
+`@holodeck/editor-2.5d-react/contracts`). Data-only, so JSON part packages declare them:
+
+```json
+"nozzles": {
+  "suction":   { "at": [-0.5, 0.32, 0], "facing": "-x", "size": "DN80", "role": "inlet", "label": "Suction" },
+  "discharge": { "at": [0.1, 0.9, 0],   "facing": "+y", "size": "DN50", "role": "outlet" }
+}
+```
+
+- `at`: the mating-face centre in the **model frame**: the GLB's own coordinates (three.js units,
+  Y up), origin on the floor at the footprint centre, or on the pipe axis for `origin: 'pipe-axis'`.
+  For a Blender part it is exactly the `port.<id>` empty.
+- `facing`: the axis the face points along, outward: `+x`, `-x`, `+y`, `-y`, `+z`, `-z`.
+- `size`: a nominal pipe size from `PIPE_SIZES` (`DN15` ... `DN150`). DN50 is the pipe the editor has
+  always drawn (radius 0.2); rendered radii are stylised for the iso view, not to scale. A pipe of a
+  size rests on the floor gap, so its axis is `pipeAxisY(size)` (0.32 for DN50).
+- Optional: `mouth` (`rect` for a duct face), `end` (`flange`, `weld`, `thread`, `clamp`), `role`
+  (`inlet`, `outlet`, `process`, `drain`, `vent`, `instrument`), `label`.
+- Ids are the names stored in `attach.port` / `link.port`: letters, digits, `_`, `-`.
+- `nozzlesOf(placement)`: per-placement nozzles for parametric parts (a vessel whose nozzles move with
+  its radius); it wins over `nozzles`, and an invalid result falls back to them.
+
+**Grid ports are the floor router's view of nozzles.** A horizontal nozzle at its size's pipe height
+on a grid line implies a port (`gridPortOfNozzle`): the grid node at or behind the face, heading the
+way it faces. Ports and pipe heights are world offsets; nozzles are in the model frame, so a part's
+`scale` applies to nozzles before the comparison. A part may still declare `ports`: every port with no
+nozzle of the same id is exposed by `partNozzles` as a DN50 nozzle at pipe height (so parts without
+nozzles keep working, and declaring nozzles for some ports never hides the others). Where a port and
+a nozzle share an id they must agree, or the definition is rejected (`portNozzleConflicts`). Inline
+parts keep their coincident centre ports.
+
+**One resolver.** `nozzleWorld(def, placement, id, nozzle, params)` puts a face in the world with the
+same transform `GlbPart` applies to the model (cell centre, `origin` / `heightParam` lift, `scale`,
+yaw). `placementNozzlesWorld(def, placement)` resolves a whole placement with the params the
+renderer gets (spec defaults under the placement's values; pass `resolveParams(..., metrics)` for live
+values, and the scene's tuned pipe radius if it is not the default). It is the function snapping, routing and pipe drawing are moving onto (connections plan,
+phase 2); today they still use grid ports and their own height rules.
+
 ## Connectors
 
 Part `connector`. Ends come from `link` or the placement itself:
