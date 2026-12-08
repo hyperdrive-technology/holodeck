@@ -68,6 +68,19 @@ function paletteScene(): IsoSceneFile {
 }
 
 /**
+ * `?scene=cutaway[&vessel=<part id>]`: one vessel (default `tank`; `mixer`, or
+ * any vessel part) alone at the origin, for the cutaway-faces-the-camera
+ * browser test (cutaway-facing-render.test.ts).
+ */
+function cutawayScene(): IsoSceneFile {
+  const vessel = params.get('vessel') ?? 'tank';
+  return {
+    ...emptyScene('cutaway'),
+    objects: [{ id: 'vessel', object: vessel, x: 0, y: 0, params: { level: 0.6 } }],
+  };
+}
+
+/**
  * `?scene=flat`: a large, flat plant (a 36 x 36 floor pad) with a red 2 x 2
  * marker pad at each corner and one tank in the middle, for the 3D
  * fit-to-scene browser test (holodeck#356): every marker must be in frame.
@@ -150,6 +163,7 @@ function baseScene(): IsoSceneFile {
   if (params.get('scene') === 'editing') return editingScene();
   if (params.get('scene') === 'follow') return followScene();
   if (params.get('scene') === 'palette') return paletteScene();
+  if (params.get('scene') === 'cutaway') return cutawayScene();
   if (params.get('scene') === 'flat') return flatScene();
   if (params.get('scene') === 'resize') return resizeScene();
   if (params.get('scene') !== 'routing') {
