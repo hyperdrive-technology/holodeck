@@ -143,7 +143,7 @@ describe('partNozzles', () => {
     expect(partNozzles({ ...def, nozzles })).toEqual({ b: nozzles.b, a: { at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
     expect(partNozzles({ ...def, nozzles: {} })).toEqual({ a: { at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
     const computed = { c: nozzle([0, 2, 0], '+y') };
-    expect(Object.keys(partNozzles({ ...def, nozzles, nozzlesOf: () => computed }, place()))).toEqual(['c', 'a']);
+    expect(Object.keys(partNozzles({ ...def, nozzles, nozzlesOf: () => computed }, place()))).toEqual(['c', 'b', 'a']);
   });
 
   it('no ports and no nozzles is an empty set, not undefined', () => {
@@ -319,5 +319,70 @@ describe('validation of malformed input', () => {
     const item = { nozzles: { a: nozzle([1, PIPE_Y, 0], '+x') }, ports: { a: null } } as unknown as Record<string, unknown>;
     expect(() => partConnectionProblems(item)).not.toThrow();
     expect(partConnectionProblems(item)).toEqual(['ports.a must be an object']);
+  });
+});
+
+// #394: nozzlesOf overrides per id; ids it leaves out keep their authored static nozzle, not a DN50 port.
+describe('per-id layering: nozzlesOf, then nozzles, then ports', () => {
+  const dn80 = nozzle([1, pipeAxisY('DN80'), 0], '+x', 'DN80');
+  const def = { ports: { a: { x: 1, y: 0, dir: 'e' as const } }, nozzles: { a: dn80 } };
+
+  it('an id missing from nozzlesOf keeps its static nozzle', () => {
+    expect(partNozzles({ ...def, nozzlesOf: () => ({}) }, place())).toEqual({ a: dn80 });
+    const moved = { b: nozzle([0, 2, 0], '+y') };
+    expect(partNozzles({ ...def, nozzlesOf: () => moved }, place())).toEqual({ b: moved.b, a: dn80 });
+  });
+
+  it('nozzlesOf wins for an id it returns; a single layer comes back by identity', () => {
+    const over = { a: nozzle([1, PIPE_Y, 0], '+x') };
+    expect(partNozzles({ ...def, nozzlesOf: () => over }, place())).toBe(over);
+    expect(partNozzles(def)).toBe(def.nozzles);
+  });
+});
+
+// #395: `__proto__` is a legal JSON key; it must become an own key, never the result's prototype.
+describe('port ids that are Object.prototype names', () => {
+  it('a JSON __proto__ port is an own nozzle and leaves the prototype alone', () => {
+    const ports = JSON.parse('{"__proto__":{"x":1,"y":0,"dir":"e"},"b":{"x":0,"y":0,"dir":"n"}}') as Record<string, IsoPartPort>;
+    const out = partNozzles({ ports, nozzles: {} });
+    expect(Object.keys(out)).toEqual(['__proto__', 'b']);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toEqual({ at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' });
+  });
+
+  it('a JSON __proto__ static nozzle survives layering under nozzlesOf', () => {
+    const nozzles = JSON.parse(`{"__proto__":{"at":[0,1,0],"facing":"+y","size":"DN50"}}`) as Record<string, IsoNozzle>;
+    const out = partNozzles({ nozzles, nozzlesOf: () => ({ c: nozzle([0, 2, 0], '+y') }) }, place());
+    expect(Object.keys(out)).toEqual(['c', '__proto__']);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+  });
+});
+
+// #396: one face under two names (a migration that kept the old port id) is rejected, and never surfaces twice.
+describe('a legacy port on the face of a nozzle with another id', () => {
+  const inlet = nozzle([1, PIPE_Y, 0], '+x');
+
+  it('is a conflict in a static definition', () => {
+    const problems = portNozzleConflicts({ nozzles: { inlet }, ports: { in: { x: 1, y: 0, dir: 'e' } } });
+    expect(problems).toEqual(['ports.in is on the face of nozzle inlet: give the port the nozzle\'s id, or drop it']);
+    const part = { id: 'test:twin', label: 'Twin', footprint: { w: 1, h: 1 }, params: {}, nozzles: { inlet } };
+    expect(isIsoPartDefinition(part)).toBe(true);
+    expect(isIsoPartDefinition({ ...part, ports: { in: { x: 1, y: 0, dir: 'e' } } })).toBe(false);
+  });
+
+  it('a port on another face, or one sharing the nozzle id, is fine', () => {
+    expect(portNozzleConflicts({ nozzles: { inlet }, ports: { in: { x: 1, y: 0, dir: 'n' } } })).toEqual([]);
+    expect(portNozzleConflicts({ nozzles: { inlet }, ports: { inlet: { x: 1, y: 0, dir: 'e' } } })).toEqual([]);
+  });
+
+  it('inline parts compare against their centre ports', () => {
+    const out = nozzle([0.5, 0, 0], '+x');
+    expect(portNozzleConflicts({ origin: 'pipe-axis', nozzles: { out }, ports: { old: { x: 0, y: 0, dir: 'e' } } })).toHaveLength(1);
+    expect(portNozzleConflicts({ origin: 'pipe-axis', nozzles: { out }, ports: { in: { x: 0, y: 0, dir: 'w' } } })).toEqual([]);
+  });
+
+  it('is not surfaced twice when a nozzlesOf result puts a nozzle on its face', () => {
+    const out = partNozzles({ ports: { in: { x: 1, y: 0, dir: 'e' } }, nozzlesOf: () => ({ inlet }) }, place());
+    expect(Object.keys(out)).toEqual(['inlet']);
   });
 });
