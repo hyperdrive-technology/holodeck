@@ -131,10 +131,30 @@ describe('partNozzles', () => {
   });
 
   it('static nozzles win over ports, and nozzlesOf wins over both', () => {
-    const nozzles = { b: nozzle([0, 1, 0], '+y') };
+    const nozzles = { a: nozzle([0, 1, 0], '+y') };
     expect(partNozzles({ ...def, nozzles })).toBe(nozzles);
-    const computed = { c: nozzle([0, 2, 0], '+y') };
+    const computed = { a: nozzle([0, 2, 0], '+y') };
     expect(partNozzles({ ...def, nozzles, nozzlesOf: () => computed }, place())).toBe(computed);
+  });
+
+  // #376: a nozzle map that covers only some ports must not hide the rest from snapping and routing.
+  it('ports with no nozzle of the same id stay as legacy nozzles next to declared ones', () => {
+    const nozzles = { b: nozzle([0, 1, 0], '+y') };
+    expect(partNozzles({ ...def, nozzles })).toEqual({ b: nozzles.b, a: { at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
+    expect(partNozzles({ ...def, nozzles: {} })).toEqual({ a: { at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
+    const computed = { c: nozzle([0, 2, 0], '+y') };
+    expect(Object.keys(partNozzles({ ...def, nozzles, nozzlesOf: () => computed }, place()))).toEqual(['c', 'a']);
+  });
+
+  it('no ports and no nozzles is an empty set, not undefined', () => {
+    expect(partNozzles({})).toEqual({});
+  });
+
+  // #377: port ids are own keys only; `constructor` must not find Object.prototype.constructor.
+  it('a port named like an Object.prototype member is still a legacy port', () => {
+    const out = partNozzles({ ports: { constructor: { x: 0, y: 0, dir: 'n' as const } }, nozzles: {} });
+    expect(out.constructor).toEqual({ at: [0, PIPE_Y, 0], facing: '-z', size: 'DN50' });
+    expect(portNozzleConflicts({ ports: { constructor: { x: 0, y: 0, dir: 'n' as const }, toString: { x: 1, y: 0, dir: 'e' as const } }, nozzles: {} })).toEqual([]);
   });
 
   it('a throwing or invalid nozzlesOf falls back instead of breaking the scene', () => {
@@ -233,11 +253,71 @@ describe('nozzleWorld: the one place a face is resolved', () => {
     }
   });
 
+  // #379: the renderer gets spec defaults under the placement's params; the resolver must too.
+  it('placementNozzlesWorld uses the height param default when the placement leaves it unset', () => {
+    const def = {
+      ports: { a: { x: 0, y: 0, dir: 'n' as const } },
+      heightParam: 'mountHeight',
+      params: { mountHeight: { type: 'number' as const, default: 0.2, label: 'Mount height' } },
+    } as Pick<IsoPartDefinition, 'ports' | 'heightParam' | 'params'>;
+    expect(placementNozzlesWorld(def, place())[0]!.position[1]).toBeCloseTo(0.2 + PIPE_Y, 9);
+    expect(placementNozzlesWorld(def, place({ params: { mountHeight: 1 } }))[0]!.position[1]).toBeCloseTo(1 + PIPE_Y, 9);
+    // An explicit params argument (e.g. with live metrics) wins over the default resolution.
+    expect(placementNozzlesWorld(def, place(), { mountHeight: 0.5 })[0]!.position[1]).toBeCloseTo(0.5 + PIPE_Y, 9);
+  });
+
   it('placementNozzlesWorld resolves every nozzle, legacy ports included, with placement params', () => {
     const p = place({ params: { mountHeight: 1 } });
     const out = placementNozzlesWorld({ ports: { a: { x: 0, y: 0, dir: 'n' } }, heightParam: 'mountHeight' }, p);
     expect(out).toHaveLength(1);
     expect(out[0]!.position[1]).toBeCloseTo(1 + PIPE_Y, 9);
     expect(out[0]!.direction).toEqual([0, 0, -1]);
+  });
+});
+
+// #380: ports and pipe heights are world offsets; `at` is model frame, scaled by `def.scale` when drawn.
+describe('scaled parts', () => {
+  it('a legacy port on a scale-2 part resolves to its own grid node, at pipe height', () => {
+    const def = { ports: { out: { x: 1, y: 0, dir: 'e' as const } }, scale: 2 };
+    const [w] = placementNozzlesWorld(def, place({ x: 0, y: 0 }));
+    const [cx, , cz] = gridToWorld(0, 0);
+    expect(w!.position).toEqual([cx + 1, expect.closeTo(PIPE_Y, 9), cz]);
+  });
+
+  it('a correctly authored nozzle on a scaled part is not a conflict, a wrong one still is', () => {
+    const at: [number, number, number] = [0.5, PIPE_Y / 2, 0]; // drawn at [1, PIPE_Y, 0]
+    expect(portNozzleConflicts({ scale: 2, nozzles: { out: nozzle(at, '+x') }, ports: { out: { x: 1, y: 0, dir: 'e' } } })).toEqual([]);
+    expect(portNozzleConflicts({ scale: 2, nozzles: { out: nozzle(at, '+x') }, ports: { out: { x: 0, y: 0, dir: 'e' } } })).toHaveLength(1);
+    expect(gridPortOfNozzle(nozzle(at, '+x'), 'floor', 2)).toEqual({ x: 1, y: 0, dir: 'e' });
+  });
+
+  it('legacy ports round-trip at any scale; a bad scale counts as 1', () => {
+    for (const scale of [0.5, 1, 2, 3.25, 0, -1, Number.NaN]) {
+      for (const origin of ['floor', 'pipe-axis'] as const) {
+        const port: IsoPartPort = { x: 2, y: -3, dir: 'w' };
+        expect(gridPortOfNozzle(nozzleOfGridPort(port, origin, scale), origin, scale)).toEqual(port);
+      }
+    }
+  });
+});
+
+// #381: validators run on unchecked data and must report, never throw or pass a hole.
+describe('validation of malformed input', () => {
+  it('an `at` array with holes is invalid', () => {
+    expect(nozzleProblems({ at: new Array(3), facing: '+x', size: 'DN50' })).toHaveLength(1);
+    // eslint-disable-next-line no-sparse-arrays
+    expect(nozzleProblems({ at: [1, , 2], facing: '+x', size: 'DN50' })).toHaveLength(1);
+  });
+
+  it('a nozzlesOf returning a holey nozzle falls back to the static set', () => {
+    const nozzles = { b: nozzle([0, 1, 0], '+y') };
+    const holey = { b: { at: new Array(3), facing: '+x', size: 'DN50' } as unknown as IsoNozzle };
+    expect(partNozzles({ nozzles, nozzlesOf: () => holey }, place())).toBe(nozzles);
+  });
+
+  it('partConnectionProblems reports a null port instead of throwing', () => {
+    const item = { nozzles: { a: nozzle([1, PIPE_Y, 0], '+x') }, ports: { a: null } } as unknown as Record<string, unknown>;
+    expect(() => partConnectionProblems(item)).not.toThrow();
+    expect(partConnectionProblems(item)).toEqual(['ports.a must be an object']);
   });
 });
