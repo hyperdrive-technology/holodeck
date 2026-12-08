@@ -10,9 +10,9 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { test } from 'node:test';
 
 import { REPO_ROOT, stepEnv } from '../dev-check.mjs';
@@ -142,10 +142,24 @@ test('the scripts tests that build git fixtures leave an exported GIT_DIR reposi
 const RAW_GIT = /\b(?:execFileSync|execFile|spawnSync|spawn|execSync|exec)\(\s*['"`]git\b/;
 const USES_HELPER = /from\s+['"](?:\.{1,2}\/)+(?:[\w.-]+\/)*git-env\.mjs['"]/;
 
+const TEST_GLOBS = ['*.test.mjs', '*.test.js', '*.test.ts', '*.test.tsx'];
+const UNTRACKED_DIRS = new Set(['node_modules', 'dist', '.git', '.worktrees', '.dev-check', 'test-results', 'playwright-report']);
+
+/**
+ * Test files in the repo: `git ls-files` in a checkout, else a walk of the tree. boat-test.sh
+ * uploads the working tree without `.git`, where ls-files fails (caught on boat, 2026-12-09).
+ */
+function testFiles() {
+  try {
+    return git(REPO_ROOT, 'ls-files', ...TEST_GLOBS).split('\n').filter(Boolean);
+  } catch {
+    return globSync(TEST_GLOBS.map((g) => `**/${g}`), { cwd: REPO_ROOT, exclude: (name) => UNTRACKED_DIRS.has(basename(name)) });
+  }
+}
+
 test('every tracked test file that runs git goes through scripts/lib/git-env.mjs', () => {
-  const files = git(REPO_ROOT, 'ls-files', '*.test.mjs', '*.test.js', '*.test.ts', '*.test.tsx')
-    .split('\n')
-    .filter((f) => f && f !== 'scripts/lib/git-env.test.mjs');
+  const files = testFiles().filter((f) => f !== 'scripts/lib/git-env.test.mjs');
+  assert.ok(files.includes('scripts/dev-check.test.mjs'), `test files found (${files.length})`);
   const offenders = files.filter((f) => {
     const text = readFileSync(join(REPO_ROOT, f), 'utf8');
     return RAW_GIT.test(text) && !USES_HELPER.test(text);
