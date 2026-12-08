@@ -26,6 +26,7 @@ import {
   summaryLine,
   TARGETS,
 } from './dev-check.mjs';
+import { git as gitIn } from './lib/git-env.mjs';
 
 const run = (script, ...args) => execFileSync(join(REPO_ROOT, 'scripts', script), args, { encoding: 'utf8' }).split('\n').filter(Boolean);
 /** The real phase lists, so plans here match what the scripts would do. */
@@ -347,7 +348,7 @@ after(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })));
 test('changedFiles: committed, staged, unstaged and untracked changes vs the merge-base; ignored files are not', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dev-check-test-')));
   roots.push(root);
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const git = (...args) => gitIn(root, ...args);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 't');

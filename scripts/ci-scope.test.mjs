@@ -5,7 +5,7 @@
  *   node --test "scripts/**\/*.test.mjs"
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { decide, INERT_PATHS, isEntryPoint, JOBS, OWNED_PATHS, parseArgs, SHARED_PATHS } from './ci-scope.mjs';
+import { envWithoutGitLocation, git as gitIn } from './lib/git-env.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'ci-scope.mjs');
 const FLOW = ['^packages/flow-runtime/'];
@@ -110,7 +111,7 @@ after(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })));
 function repo() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ci-scope-test-')));
   roots.push(root);
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const git = (...args) => gitIn(root, ...args);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 't');
@@ -129,7 +130,7 @@ function repo() {
 function cli(root, args) {
   const out = join(root, '.gh-output');
   writeFileSync(out, '');
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out } });
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8', env: { ...envWithoutGitLocation(), GITHUB_OUTPUT: out } });
   return { ...r, output: readFileSync(out, 'utf8') };
 }
 
@@ -285,7 +286,7 @@ test('the CLI runs when invoked through a symlinked path (it used to write no ru
     writeFileSync(out, '');
     const r = spawnSync(process.execPath, [join(link, 'ci-scope.mjs'), '--event', 'workflow_dispatch', '--job', 'studio'], {
       encoding: 'utf8',
-      env: { ...process.env, GITHUB_OUTPUT: out },
+      env: { ...envWithoutGitLocation(), GITHUB_OUTPUT: out },
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /ci-scope: run=true/);

@@ -39,6 +39,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { decide, INERT_PATHS, isEntryPoint, JOBS, SHARED_PATHS } from './ci-scope.mjs';
+import { envWithoutGitLocation } from './lib/git-env.mjs';
 
 export const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const MODES = ['fast', 'push', 'full'];
@@ -396,7 +397,7 @@ export async function schedule(steps, run, { jobs = 2, onStart = () => {} } = {}
 // ---------------------------------------------------------------------------------------------
 
 function sh(command, args, cwd = REPO_ROOT) {
-  const r = spawnSync(command, args, { cwd, encoding: 'utf8' });
+  const r = spawnSync(command, args, { cwd, encoding: 'utf8', env: envWithoutGitLocation() });
   return r.status === 0 ? r.stdout : null;
 }
 
@@ -439,12 +440,21 @@ function ciPhases(script, ...args) {
   return out.split('\n').filter(Boolean);
 }
 
+/**
+ * The environment a step runs with: ours plus the step's own, never the hook's GIT_DIR & co.
+ * (scripts/lib/git-env.mjs): a test's `git init` in a temp dir would otherwise commit to and
+ * reconfigure the real repository.
+ */
+export function stepEnv(step, env = process.env) {
+  return { ...envWithoutGitLocation(env), ...step.env };
+}
+
 function runStep(step, logDir) {
   return new Promise((resolve) => {
     const started = performance.now();
     const log = join(logDir, `${step.name.replaceAll(/[^\w.-]/g, '_')}.log`);
     const file = createWriteStream(log);
-    const env = { ...process.env, ...step.env };
+    const env = stepEnv(step);
     const child = spawn('sh', ['-c', step.command], { cwd: join(REPO_ROOT, step.cwd), env, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const take = (d) => {
