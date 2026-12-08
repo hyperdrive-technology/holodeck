@@ -171,15 +171,17 @@ export interface IsoPartDefinition extends Contribution {
    * Where pipes connect, in 3D, with a size (registry/nozzles.ts). Model frame:
    * the GLB's own coordinates (floor at the footprint centre, or the pipe axis
    * for `origin: 'pipe-axis'`). Data-only, so JSON part packages can declare
-   * them. Where a nozzle and a grid port share an id they must agree
-   * (`portNozzleConflicts`); a part without nozzles exposes its `ports` as
-   * nozzles at pipe height (`partNozzles`).
+   * them. Where a nozzle and a grid port share an id they must agree, and a
+   * port may not sit on the face of a nozzle with another id
+   * (`portNozzleConflicts`). Every port with no nozzle of its id is exposed as
+   * a DN50 nozzle at pipe height (`partNozzles`).
    */
   nozzles?: Readonly<Record<string, IsoNozzle>>;
   /**
    * Per-placement nozzles for parametric parts (a vessel whose nozzles move
-   * with its radius and height). Wins over `nozzles`. Must return a valid map;
-   * an invalid one falls back to `nozzles` / `ports`.
+   * with its radius and height). Wins over `nozzles` per id: return only the
+   * nozzles that move; the rest come from `nozzles`, then `ports`. An invalid
+   * map is ignored.
    */
   nozzlesOf?: (placement: IsoPlacement) => Readonly<Record<string, IsoNozzle>>;
   /**
