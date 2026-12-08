@@ -279,18 +279,32 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
       // (review of holodeck#364: it jumped ~90 degrees). The drag starts within a frame or two of E, so
       // the camera has turned only a little; the destination would be yaw - pi/2 + the drag.
       {
-        const yawBefore = await orbitYaw(page);
         const cx = box0.x + box0.width / 2;
         const cy = box0.y + box0.height / 2;
-        await page.keyboard.press('KeyE');
-        await animationFrames(page, 1);
-        await page.mouse.move(cx, cy);
-        await page.mouse.down();
-        await page.mouse.move(cx + 5, cy);
-        await page.mouse.move(cx + 10, cy);
-        await page.mouse.up();
-        await settle(page);
         const dragged = 10 * 0.008; // ORBIT_RAD_PER_PX
+        // The turn lasts 0.45 s of wall time; on a loaded CI sandbox the Playwright round trips can
+        // outlast it (boat CI, 2026-12-08: the drag started after the turn had landed, so "not the
+        // destination" could not hold). Precondition, not a sleep: the drag must start while the turn
+        // is still in flight (render state not 'ready'); if it had already landed, reset and retry.
+        let midTurn = false;
+        let yawBefore = 0;
+        for (let attempt = 0; attempt < 8 && !midTurn; attempt++) {
+          yawBefore = await orbitYaw(page);
+          await page.keyboard.press('KeyE');
+          await animationFrames(page, 1);
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          midTurn = (await page.locator('[data-view-mode]').first().getAttribute('data-render-state')) !== 'ready';
+          await page.mouse.move(cx + 5, cy);
+          await page.mouse.move(cx + 10, cy);
+          await page.mouse.up();
+          await settle(page);
+          if (!midTurn) {
+            await page.getByRole('button', { name: 'reset view' }).click();
+            await settle(page);
+          }
+        }
+        expect(midTurn, 'could not start a drag inside the 0.45 s turn in 8 attempts').toBe(true);
         // Not the destination (fails if the drag jumped), and the drag itself applied.
         expect(await orbitYaw(page)).toBeGreaterThan(yawBefore - Math.PI / 2 + dragged + 0.15);
         // Back to the home direction for the reduced-motion checks below.
