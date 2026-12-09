@@ -223,6 +223,11 @@ export function nozzleOfGridPort(
  * an old name and is left out (#396; `portNozzleConflicts` rejects that in a
  * static definition). Never throws: a `nozzlesOf` that throws or returns an
  * invalid map is ignored.
+ *
+ * Without a `nozzlesOf` result the answer depends on the definition alone,
+ * so it is cached per definition object (#402: snapping calls this on every
+ * pointer move). Definitions are treated as immutable, like everywhere else
+ * in the registry; the result is shared, so never mutate it.
  */
 export function partNozzles(
   def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin' | 'scale'>,
@@ -237,6 +242,22 @@ export function partNozzles(
       // Fall through: a broken nozzlesOf must not take the editor down.
     }
   }
+  if (computed) return layerNozzles(def, computed);
+  const hit = STATIC_NOZZLES.get(def);
+  if (hit) return hit;
+  const resolved = layerNozzles(def, undefined);
+  STATIC_NOZZLES.set(def, resolved);
+  return resolved;
+}
+
+/** `partNozzles` results for definitions without a `nozzlesOf` result, keyed by the definition object. */
+const STATIC_NOZZLES = new WeakMap<object, IsoNozzles>();
+
+/** The three layers of `partNozzles` over an already-resolved `nozzlesOf` result (or none). */
+function layerNozzles(
+  def: Pick<IsoPartDefinition, 'nozzles' | 'ports' | 'origin' | 'scale'>,
+  computed: IsoNozzles | undefined,
+): IsoNozzles {
   const s = partScale(def);
   const statics = def.nozzles ? Object.entries(def.nozzles).filter(([id]) => !hasOwn(computed, id)) : [];
   const declared = (id: string) => hasOwn(computed, id) || hasOwn(def.nozzles, id);
@@ -248,8 +269,11 @@ export function partNozzles(
   for (const [id, nozzle] of statics) setOwn(out, id, nozzle);
   const taken = Object.values(out);
   for (const [id, port] of ports) {
-    if (!isObj(port) || taken.some((n) => sameFace(n, port, def.origin, s))) continue;
-    setOwn(out, id, nozzleOfGridPort(port, def.origin, s));
+    if (!isGridPort(port)) continue;
+    // The port's own face, built once and compared with every declared nozzle (#402).
+    const face = nozzleOfGridPort(port, def.origin, s);
+    if (taken.some((n) => sameFace(n, port, def.origin, s, face))) continue;
+    setOwn(out, id, face);
   }
   return out;
 }
@@ -276,14 +300,19 @@ function samePort(a: IsoPartPort, b: IsoPartPort): boolean {
  * different faces. Inline (`'pipe-axis'`) parts keep their explicit rule: a
  * centre port is the through-pipe end of the inline nozzle with its heading.
  */
-function sameFace(nozzle: unknown, port: IsoPartPort, origin: IsoPartDefinition['origin'], scale: number): boolean {
+function sameFace(
+  nozzle: unknown,
+  port: IsoPartPort,
+  origin: IsoPartDefinition['origin'],
+  scale: number,
+  legacy: IsoNozzle = nozzleOfGridPort(port, origin, scale),
+): boolean {
   if (!isObj(nozzle) || !Array.isArray(nozzle.at)) return false;
   const n = nozzle as unknown as IsoNozzle;
   if (origin === 'pipe-axis') {
     const implied = impliedPort(n, origin, scale);
     return !!implied && samePort(implied, port);
   }
-  const legacy = nozzleOfGridPort(port, origin, scale);
   if (legacy.facing !== n.facing) return false;
   return [0, 1, 2].every((i) => Math.abs((n.at[i]! - legacy.at[i]!) * scale) < 1e-6);
 }
@@ -311,8 +340,14 @@ export function portNozzleConflicts(
     const nozzle = hasOwn(def.nozzles, id) ? def.nozzles[id] : undefined;
     if (!nozzle) continue;
     // Callable on unchecked data (`partConnectionProblems`): report a malformed port, never throw.
-    if (!isObj(port)) {
-      out.push(`ports.${id.slice(0, 48)} must be an object`);
+    // Never format or compute with an unchecked port: `{ toString: null }` throws on both.
+    if (!isGridPort(port)) {
+      out.push(`ports.${id.slice(0, 48)} must be { x, y, dir } with finite x, y and dir n, e, s or w`);
+      continue;
+    }
+    // A malformed nozzle is `nozzleMapProblems`' to describe; here it only must not throw (#400).
+    if (nozzleProblems(nozzle).length > 0) {
+      out.push(`ports.${id.slice(0, 48)}: nozzle ${id.slice(0, 48)} is not a valid nozzle`);
       continue;
     }
     const expected = impliedPort(nozzle, def.origin, s);
@@ -325,10 +360,12 @@ export function portNozzleConflicts(
     }
   }
   // #396: a port with no nozzle of its id on the face of a nozzle with another id is one connection under two names.
-  const nozzles = Object.entries(def.nozzles ?? {});
+  const nozzles = Object.entries(def.nozzles ?? {}).filter(([, n]) => nozzleProblems(n).length === 0);
   for (const [id, port] of Object.entries(def.ports ?? {})) {
-    if (hasOwn(def.nozzles, id) || !isObj(port)) continue;
-    const twin = nozzles.find(([, n]) => sameFace(n, port as IsoPartPort, def.origin, s));
+    // Malformed ports are `isIsoPartDefinition`'s to reject; here they are only skipped (GPT review of #411).
+    if (hasOwn(def.nozzles, id) || nozzles.length === 0 || !isGridPort(port)) continue;
+    const face = nozzleOfGridPort(port, def.origin, s);
+    const twin = nozzles.find(([, n]) => sameFace(n, port as IsoPartPort, def.origin, s, face));
     if (twin) out.push(`ports.${id.slice(0, 48)} is on the face of nozzle ${twin[0]}: give the port the nozzle's id, or drop it`);
   }
   return out;
@@ -399,6 +436,12 @@ export function placementNozzlesWorld(
   pipeRadius?: number,
 ): NozzleWorld[] {
   return Object.entries(partNozzles(def, placement)).map(([id, n]) => nozzleWorld(def, placement, id, n, params, pipeRadius));
+}
+
+/** A grid port this module can compute with: finite numeric `x` / `y` and a compass `dir`. */
+function isGridPort(port: unknown): port is IsoPartPort {
+  // `typeof` first: `hasOwnProperty` coerces its key, and `{ toString: null }` throws on that.
+  return isObj(port) && isFiniteNum(port.x) && isFiniteNum(port.y) && typeof port.dir === 'string' && hasOwn(HEADING_FACING, port.dir);
 }
 
 /** `scale` if finite and positive, else 1 (same rule as `partScale`). */

@@ -318,7 +318,7 @@ describe('validation of malformed input', () => {
   it('partConnectionProblems reports a null port instead of throwing', () => {
     const item = { nozzles: { a: nozzle([1, PIPE_Y, 0], '+x') }, ports: { a: null } } as unknown as Record<string, unknown>;
     expect(() => partConnectionProblems(item)).not.toThrow();
-    expect(partConnectionProblems(item)).toEqual(['ports.a must be an object']);
+    expect(partConnectionProblems(item)).toEqual(['ports.a must be { x, y, dir } with finite x, y and dir n, e, s or w']);
   });
 });
 
@@ -406,5 +406,96 @@ describe('a legacy port on the face of a nozzle with another id', () => {
   it('is not surfaced twice when a nozzlesOf result puts a nozzle on its face', () => {
     const out = partNozzles({ ports: { in: { x: 1, y: 0, dir: 'e' } }, nozzlesOf: () => ({ inlet }) }, place());
     expect(Object.keys(out)).toEqual(['inlet']);
+  });
+});
+
+// #400: portNozzleConflicts is exported for unchecked data and must report, never throw.
+describe('portNozzleConflicts on malformed nozzles', () => {
+  it('a same-id malformed nozzle is a reported problem', () => {
+    const def = { nozzles: { a: { facing: '+x' } }, ports: { a: { x: 0, y: 0, dir: 'e' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual(['ports.a: nozzle a is not a valid nozzle']);
+  });
+
+  it('a malformed nozzle with another id is ignored by the twin check', () => {
+    const def = { nozzles: { a: { facing: '+x' }, b: null }, ports: { c: { x: 0, y: 0, dir: 'e' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+  });
+});
+
+// #402: snapping calls partNozzles per pointer move; static results are cached per definition.
+describe('partNozzles caching', () => {
+  it('a definition without nozzlesOf resolves once and returns the same object after', () => {
+    const def = { ports: { a: { x: 1, y: 0, dir: 'e' as const }, b: { x: 0, y: 0, dir: 'n' as const } }, nozzles: { c: nozzle([0, 1, 0], '+y') } };
+    const first = partNozzles(def);
+    expect(Object.keys(first)).toEqual(['c', 'a', 'b']);
+    expect(partNozzles(def)).toBe(first);
+    expect(partNozzles(def, place())).toBe(first); // a placement changes nothing without nozzlesOf
+  });
+
+  it('nozzlesOf results are not cached: each placement gets its own', () => {
+    let r = 1;
+    const def = { ports: { a: { x: 1, y: 0, dir: 'e' as const } }, nozzlesOf: () => ({ top: nozzle([0, r, 0], '+y') }) };
+    const one = partNozzles(def, place());
+    r = 2;
+    const two = partNozzles(def, place());
+    expect(one.top!.at[1]).toBe(1);
+    expect(two.top!.at[1]).toBe(2);
+  });
+
+  it('a 20-nozzle, 20-port part resolves its ports in one pass per port', () => {
+    const nozzles: Record<string, IsoNozzle> = {};
+    const ports: Record<string, IsoPartPort> = {};
+    for (let i = 0; i < 20; i++) {
+      nozzles[`n${i}`] = nozzle([i, PIPE_Y, 0.5], '+z');
+      ports[`p${i}`] = { x: i, y: 5, dir: 's' };
+    }
+    const out = partNozzles({ nozzles, ports });
+    expect(Object.keys(out)).toHaveLength(40);
+  });
+});
+
+// GPT review of #411: malformed ports must never reach arithmetic or string formatting.
+describe('malformed ports in exported validation', () => {
+  const hostile = { x: { toString: null }, y: 0, dir: 'e' };
+
+  it('an empty nozzle map with a hostile port returns [] (as on main), never throws', () => {
+    const def = { nozzles: {}, ports: { p: hostile } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+    expect(partConnectionProblems(def as unknown as Record<string, unknown>)).toEqual([]);
+  });
+
+  it('a hostile port beside another nozzle is skipped by the twin check', () => {
+    const def = { nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: hostile, q: { x: 2, y: 0, dir: 'up' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+  });
+
+  it('a hostile port sharing a nozzle id is reported without formatting it', () => {
+    const def = { nozzles: { p: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: hostile } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual(['ports.p must be { x, y, dir } with finite x, y and dir n, e, s or w']);
+  });
+
+  // Claude delta review of #411: the heading is a property key, so a hostile `dir` must be type-checked first.
+  it('a hostile dir is skipped or reported in every path, never coerced', () => {
+    const port = { x: 1, y: 1, dir: { toString: null } };
+    const twin = { nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: port } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(twin)).not.toThrow();
+    expect(portNozzleConflicts(twin)).toEqual([]);
+    const sameId = { nozzles: { p: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: port } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(portNozzleConflicts(sameId)).toEqual(['ports.p must be { x, y, dir } with finite x, y and dir n, e, s or w']);
+    const empty = { nozzles: {}, ports: { p: port } } as unknown as Parameters<typeof partNozzles>[0];
+    expect(() => partNozzles(empty)).not.toThrow();
+    expect(partNozzles(empty)).toEqual({});
+    expect(() => partConnectionProblems(sameId as unknown as Record<string, unknown>)).not.toThrow();
+  });
+
+  it('partNozzles skips a malformed legacy port instead of throwing', () => {
+    const def = { ports: { p: hostile, ok: { x: 0, y: 0, dir: 'n' } }, nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') } } as unknown as Parameters<typeof partNozzles>[0];
+    expect(() => partNozzles(def)).not.toThrow();
+    expect(Object.keys(partNozzles(def))).toEqual(['n', 'ok']);
   });
 });

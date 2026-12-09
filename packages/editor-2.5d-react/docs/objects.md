@@ -103,7 +103,9 @@ Where pipes connect to a part, in 3D, with a size (`src/registry/nozzles.ts`, ex
   (`inlet`, `outlet`, `process`, `drain`, `vent`, `instrument`), `label`.
 - Ids are the names stored in `attach.port` / `link.port`: letters, digits, `_`, `-`.
 - `nozzlesOf(placement)`: per-placement nozzles for parametric parts (a vessel whose nozzles move with
-  its radius); it wins over `nozzles`, and an invalid result falls back to them.
+  its radius). `partNozzles` resolves each id in three layers, highest first: `nozzlesOf`, then
+  `nozzles`, then `ports`. So `nozzlesOf` returns only the nozzles that move, and the rest keep their
+  authored static nozzle. A result that throws or is invalid is ignored.
 
 **Grid ports are the floor router's view of nozzles.** A horizontal nozzle at its size's pipe height
 on a grid line implies a port (`gridPortOfNozzle`): the grid node at or behind the face, heading the
@@ -111,8 +113,13 @@ way it faces. Ports and pipe heights are world offsets; nozzles are in the model
 `scale` applies to nozzles before the comparison. A part may still declare `ports`: every port with no
 nozzle of the same id is exposed by `partNozzles` as a DN50 nozzle at pipe height (so parts without
 nozzles keep working, and declaring nozzles for some ports never hides the others). Where a port and
-a nozzle share an id they must agree, or the definition is rejected (`portNozzleConflicts`). Inline
-parts keep their coincident centre ports.
+a nozzle share an id they must agree, or the definition is rejected (`portNozzleConflicts`).
+**One face, one name:** a port with no nozzle of its id that sits on the face of a nozzle with another
+id (same facing, same drawn position) is the same connection under two names. A static definition with
+one is rejected; under `nozzlesOf` the port is left out for that placement (connections plan: whether a
+stored `attach.port` should follow it is open, holodeck#399). Two faces that only share a grid
+projection (a flange further out, a smaller pipe lower down) stay separate connections. Inline parts
+keep their coincident centre ports: a centre port with an inline nozzle's heading is that nozzle.
 
 **One resolver.** `nozzleWorld(def, placement, id, nozzle, params)` puts a face in the world with the
 same transform `GlbPart` applies to the model (cell centre, `origin` / `heightParam` lift, `scale`,
