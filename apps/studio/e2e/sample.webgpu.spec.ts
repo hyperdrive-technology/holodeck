@@ -20,6 +20,12 @@ test.afterEach(() => {
 // (holodeck#175). ~8x fewer pixels keeps the full check on CI.
 test.use({ viewport: { width: 1080, height: 520 } });
 
+// On the hosted runner this test takes 1.1 to 3.2 min (CI logs, 2026-10-30/31:
+// main 2.5 and 3.2 min, other branches 1.1 to 1.9 min) and failed several
+// times at the 3 min project limit, waiting for the download. The budget is
+// sized for the slow end; waits stay on events, so a fast run stays fast.
+test.setTimeout(480_000);
+
 test('sample visual baseline and PNG download', async ({ page }, testInfo) => {
   const failedAssets: string[] = [];
   page.on('response', (response) => {
@@ -43,7 +49,7 @@ test('sample visual baseline and PNG download', async ({ page }, testInfo) => {
   const dialog = page.getByTestId('export-dialog');
   await dialog.getByRole('radio', { name: '1×' }).click();
   await expect(dialog.getByRole('radio', { name: '1×' })).toHaveAttribute('aria-checked', 'true');
-  const downloadPromise = page.waitForEvent('download', { timeout: 120_000 });
+  const downloadPromise = page.waitForEvent('download', { timeout: 300_000 });
   await dialog.getByTestId('export-png').click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('three-tier-web-app@1x.png');
@@ -61,7 +67,17 @@ test('sample visual baseline and PNG download', async ({ page }, testInfo) => {
   // produce compositor screenshots of this scene within minutes, while the
   // export path renders fine. Playwright image-compares PNG snapshots with the
   // tolerances below. Update per platform with --update-snapshots (README).
-  expect(bytes).toMatchSnapshot('three-tier-web-app@1x.png', { threshold: 0.2, maxDiffPixelRatio: 0.01 });
+  //
+  // Tolerance (holodeck#176): at most 25 differing pixels (~0.01% of the
+  // 508x476 export) instead of the old 1% ratio (~2.4k pixels), which could
+  // hide a lost threshold tint or a missing part. Measured: the offscreen
+  // export is deterministic; three consecutive local darwin runs matched the
+  // baseline with maxDiffPixels 0 (threshold 0.2 already absorbs per-pixel
+  // antialiasing drift). The small non-zero budget only covers GPU/driver
+  // rounding on the SwiftShader linux CI; a real regression changes hundreds
+  // of pixels. If linux CI flakes, raise this number (not the ratio) and
+  // record the observed diff count here.
+  expect(bytes).toMatchSnapshot('three-tier-web-app@1x.png', { threshold: 0.2, maxDiffPixels: 25 });
   expect(failedAssets).toEqual([]);
 
 });

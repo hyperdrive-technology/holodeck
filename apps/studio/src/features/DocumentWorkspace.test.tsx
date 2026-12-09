@@ -293,6 +293,29 @@ describe('DocumentWorkspace <-> ProcessEditor', () => {
   });
 });
 
+// holodeck#116: leaving with unsaved edits asks first (the blocker moved into
+// useDocumentSession, which skips same-path search changes for the playground tabs).
+describe('leaving with unsaved edits', () => {
+  it('asks before navigating to another route while a save is pending, and stays when refused', async () => {
+    await store.create(tankDoc());
+    const { router } = await openWorkspace(tankDoc());
+    vi.spyOn(store, 'save').mockImplementation(() => new Promise(() => undefined));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      act(() => editor.props!.onChange({ ...editor.props!.scene, objects: [] }));
+      // A blocked navigation's promise does not settle: fire and observe.
+      act(() => void router.navigate({ to: '/' }));
+      await waitFor(() => expect(confirm).toHaveBeenCalledWith('This document has changes that are not saved. Leave anyway?'));
+      expect(router.state.location.pathname).toBe('/d/p');
+      confirm.mockReturnValue(true);
+      act(() => void router.navigate({ to: '/' }));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
 // holodeck#164 / review of #163: an undo that brings back a binding to a connection
 // removed meanwhile must keep the document valid (and saving).
 describe('connections and undo', () => {
@@ -313,6 +336,22 @@ describe('connections and undo', () => {
     await waitFor(async () => expect((await store.get('p'))?.document.connections).toEqual([{ id: 'plant', provider: 'holodeck.sim' }]));
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-save-status', 'saved');
     expect(screen.getByText(/Restored connection “plant”/)).toBeInTheDocument();
+  });
+});
+
+// holodeck#172: requires covers connection providers, not just placed parts.
+describe('requires from connections', () => {
+  it('keeps the provider package on a canvas edit and drops it when the connection is removed', async () => {
+    const doc = tankDoc();
+    doc.connections = [{ id: 'plant', provider: 'holodeck.sim' }];
+    await store.create(doc);
+    await openWorkspace(doc);
+    act(() => editor.props!.onChange({ ...editor.props!.scene }));
+    await waitFor(async () => expect((await store.get('p'))?.document.requires).toEqual({ 'holodeck.iso': '^1.0', 'holodeck.sim': '^1.0' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: /Connections/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove connection plant' }));
+    await waitFor(async () => expect((await store.get('p'))?.document.requires).toEqual({ 'holodeck.iso': '^1.0' }));
   });
 });
 

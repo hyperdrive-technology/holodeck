@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
-import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera } from 'three';
+import { Mesh, Plane, Raycaster, Vector2, Vector3, type Camera, type PerspectiveCamera } from 'three';
 import { HOLODECK_KINDS } from '@holodeck/sdk';
 import { Pipe } from '../../assets/process';
+import { PIPE_RADIUS, pipePose } from '../../assets/process/pipe-math';
 import { AREA_Y } from '../../assets/process/Area';
 import { GROUND_CONTACT_EPSILON } from '../../assets/process/style';
 import { SceneGraph } from '../iso/SceneGraph';
@@ -21,6 +22,7 @@ import { stamp, type EditorState, type LinkEndName, type ResizeHandle } from './
 import { canInsertWaypoint, connectorEndPoint, linkEndPoint, waypointInsertHandles } from './connect';
 import { isPlacementEditable, visibleObjects } from './layers';
 import { isClickSized, marqueeHits, rectFromPoints, type ScreenRect } from './marquee';
+import { freePipeEnds, snapNewPlacement } from './port-snap';
 
 /** Raycast override for meshes the pointer must see through (previews, a handle being dragged). */
 const NO_RAYCAST = () => undefined;
@@ -90,7 +92,8 @@ export function EditorLayer({
   onCursor: (x: number, y: number) => void;
   onFloorClick: (x: number, y: number) => void;
   onDragStart: (id: string, x: number, y: number) => void;
-  onDragMove: (x: number, y: number) => void;
+  /** `detach`: Alt is held (move the parts without their pipes). */
+  onDragMove: (x: number, y: number, detach?: boolean) => void;
   onDragEnd: () => void;
   /** Pointer entered (true) or left (false) every scene object; drives the grab vs default cursor. */
   onHoverObject?: (over: boolean) => void;
@@ -124,9 +127,9 @@ export function EditorLayer({
   const drawn = visibleObjects(state.scene);
   const startMarquee = useMarquee(drawn, registry, onMarquee, onMarqueeSelect);
 
-  const moveTo = (g: { x: number; y: number }) => {
+  const moveTo = (g: { x: number; y: number }, event: ThreeEvent<PointerEvent>) => {
     onCursor(g.x, g.y);
-    onDragMove(g.x, g.y);
+    onDragMove(g.x, g.y, event.nativeEvent.altKey);
   };
 
   const handleUp = (event: ThreeEvent<PointerEvent>) => {
@@ -152,14 +155,14 @@ export function EditorLayer({
           const g = groundGridFromEvent(event);
           onFloorClick(g.x, g.y);
         }}
-        onPointerMove={(event) => moveTo(groundGridFromEvent(event))}
+        onPointerMove={(event) => moveTo(groundGridFromEvent(event), event)}
         onPointerUp={handleUp}
       >
         <planeGeometry args={[2000, 2000]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
       <group
-        onPointerMove={(event) => moveTo(gridFromEvent(event))}
+        onPointerMove={(event) => moveTo(gridFromEvent(event), event)}
         onPointerUp={handleUp}
         onPointerOver={() => onHoverObject?.(true)}
         onPointerOut={() => onHoverObject?.(false)}
@@ -240,8 +243,9 @@ export function EditorLayer({
           : null}
       </group>
       {!readOnly && state.mode === 'place' && state.placing && state.cursor ? (
-        <Ghost kind={state.placing} x={state.cursor.x} y={state.cursor.y} registry={registry} />
+        <Ghost kind={state.placing} x={state.cursor.x} y={state.cursor.y} registry={registry} objects={state.scene.objects} />
       ) : null}
+      {!readOnly && state.drag && state.drag.blocked.length > 0 ? <BlockedRunsPreview blocked={state.drag.blocked} /> : null}
       {!readOnly && state.mode === 'draw-pipe' && state.pipeStart && state.cursor ? (
         <PipePreview state={state} registry={registry} />
       ) : null}
@@ -255,26 +259,36 @@ export function EditorLayer({
   );
 }
 
+/**
+ * The part about to be placed (place tool / palette drag), where a click or
+ * drop would put it: the cursor cell, pulled onto a free pipe end when one of
+ * its ports is close (port-snap.ts; placeAt applies the same snap). Free ends
+ * are computed once per scene, not per pointer move.
+ */
 function Ghost({
   kind,
   x,
   y,
   registry,
+  objects,
 }: {
   kind: NonNullable<EditorState['placing']>;
   x: number;
   y: number;
   registry: ContributionRegistry;
+  objects: readonly IsoPlacement[];
 }) {
-  const [wx, , wz] = gridToWorld(x, y);
+  const ends = useMemo(() => freePipeEnds(objects, registry), [objects, registry]);
+  const ghost = useMemo(() => snapNewPlacement(stamp(registry, kind, x, y, '__ghost'), objects, registry, ends), [registry, kind, x, y, objects, ends]);
+  const [wx, , wz] = gridToWorld(ghost.x, ghost.y);
   const { w, h } = footprint(registry, kind);
   return (
-    <group>
+    <group name="place-ghost">
       <mesh position={[wx, 0.04, wz]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[w, h]} />
         <meshBasicMaterial color="#18BAE6" transparent opacity={0.28} />
       </mesh>
-      <SceneObjectView object={stamp(registry, kind, x, y, '__ghost')} registry={registry} />
+      <SceneObjectView object={ghost} registry={registry} />
     </group>
   );
 }
@@ -325,6 +339,65 @@ function PipePreview({ state, registry }: { state: EditorState; registry: Contri
         <SelectionHalo key={i} object={{ id: `elbow-preview-${i}`, object: 'elbow', x: b.x, y: b.y }} registry={registry} />
       ))}
     </group>
+  );
+}
+
+/** Dash pattern of the unroutable-run ghost, in grid units. */
+const DASH = 0.35;
+const DASH_GAP = 0.25;
+
+/**
+ * Runs that cannot follow a drag at the current position (follow.ts): the
+ * straight L they would need, drawn as a translucent red tube over a dashed
+ * red floor line, so "this pipe cannot go here" reads at a glance. Like the
+ * draw-pipe ghost it has no pointer handlers, so it never steals the drag.
+ */
+function BlockedRunsPreview({ blocked }: { blocked: NonNullable<EditorState['drag']>['blocked'] }) {
+  return (
+    <group name="follow-blocked">
+      {blocked.flatMap((run, r) =>
+        run.points.slice(1).map((to, i) => {
+          const from = run.points[i]!;
+          const [ax, , az] = gridToWorld(from.x, from.y);
+          const [bx, , bz] = gridToWorld(to.x, to.y);
+          const len = Math.hypot(bx - ax, bz - az);
+          if (len < 1e-6) return null;
+          const dashes = Math.max(1, Math.floor((len + DASH_GAP) / (DASH + DASH_GAP)));
+          const angle = -Math.atan2(bz - az, bx - ax);
+          return (
+            <group key={`${r}-${i}`}>
+              <BlockedTube from={[ax, az]} to={[bx, bz]} />
+              {Array.from({ length: dashes }, (_, d) => {
+                const t = (d * (DASH + DASH_GAP) + DASH / 2) / len;
+                return (
+                  <mesh
+                    key={d}
+                    position={[ax + (bx - ax) * t, 0.05, az + (bz - az) * t]}
+                    rotation={[-Math.PI / 2, 0, angle]}
+                    raycast={NO_RAYCAST}
+                  >
+                    <planeGeometry args={[Math.min(DASH, len), 0.3]} />
+                    <meshBasicMaterial color={GHOST_BLOCKED} transparent opacity={0.9} depthWrite={false} toneMapped={false} />
+                  </mesh>
+                );
+              })}
+            </group>
+          );
+        }),
+      )}
+    </group>
+  );
+}
+
+/** A translucent red tube where the blocked pipe would have to run (not a real pipe: it must not read as one). */
+function BlockedTube({ from, to }: { from: [number, number]; to: [number, number] }) {
+  const pose = pipePose(from, to);
+  const r = PIPE_RADIUS * 1.2;
+  return (
+    <mesh position={pose.mid} rotation={pose.rotation} rotation-order={pose.rotationOrder} raycast={NO_RAYCAST} renderOrder={10}>
+      <cylinderGeometry args={[r, r, pose.length, 16]} />
+      <meshBasicMaterial color={GHOST_BLOCKED} transparent opacity={0.55} depthWrite={false} toneMapped={false} />
+    </mesh>
   );
 }
 
@@ -560,13 +633,82 @@ function floorPoint(camera: Camera, size: { width: number; height: number }, px:
  * World units per CSS pixel of vertical screen motion. An orthographic
  * camera's zoom is px per world unit along its own axes; world +Y projects
  * onto screen-up by the camera up vector's Y (cos of the elevation angle,
- * ~0.816 for the true-isometric rig).
+ * ~0.816 for the true-isometric rig). A perspective camera (3D view) has no
+ * single scale: pass the view height and the point being dragged, and a
+ * small vertical step at that point is projected to measure it exactly.
  */
-export function heightPerPixel(camera: Camera): number {
-  const zoom = (camera as { zoom?: number }).zoom ?? 1;
+export function heightPerPixel(camera: Camera, viewHeight = 0, at?: Vector3): number {
   camera.updateMatrixWorld();
   const upY = camera.matrixWorld.elements[5];
+  if ((camera as PerspectiveCamera).isPerspectiveCamera && viewHeight > 0 && at) {
+    const step = 0.01;
+    const a = at.clone().project(camera);
+    const b = at.clone().setY(at.y + step).project(camera);
+    // NDC spans 2 units over the view height. Seen almost straight down a vertical step barely
+    // moves on screen; floor it like the ortho branch (5% of the scale at that depth).
+    const depth = Math.max(1e-3, -at.clone().applyMatrix4(camera.matrixWorldInverse).z);
+    const scale = viewHeight / (2 * depth * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360));
+    const pxPerUnitY = Math.max((Math.abs(b.y - a.y) * viewHeight) / 2 / step, 0.05 * scale);
+    return 1 / Math.max(1e-6, pxPerUnitY);
+  }
+  const zoom = (camera as { zoom?: number }).zoom ?? 1;
   return 1 / Math.max(1e-6, zoom * Math.max(0.05, Math.abs(upY)));
+}
+
+/**
+ * Height of the point on the vertical line through world (`wx`, `wz`) that
+ * sits under the pointer (`px`, `py` CSS px from the canvas's top-left), or
+ * null when that is undefined (the line is seen end-on, i.e. straight down,
+ * or lies behind the camera). Used by the height handle in the 3D view
+ * (holodeck#357): a perspective camera has no single px-per-unit scale (it
+ * grows as the handle rises towards the camera), so a screen-delta times the
+ * scale at the grab point drifts on long drags. Solving for the height under
+ * the cursor keeps the handle on the cursor for any drag length.
+ *
+ * How: the line projects to a straight screen line (perspective keeps lines
+ * straight). Take the point Q on it closest to the pointer, cast the ray
+ * through Q and hit the vertical plane that contains the line and faces the
+ * camera; since Q is on the line's projection, the hit is on the line.
+ * `nearY` is a height near the handle, so the two points measured are in front
+ * of the camera.
+ */
+export function heightUnderPointer(
+  camera: Camera,
+  size: { width: number; height: number },
+  px: number,
+  py: number,
+  wx: number,
+  wz: number,
+  nearY = 0,
+): number | null {
+  if (size.width < 1 || size.height < 1) return null;
+  camera.updateMatrixWorld();
+  const toScreen = (y: number): [number, number] | null => {
+    const p = new Vector3(wx, y, wz);
+    if (p.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return null; // behind the camera
+    p.project(camera);
+    return [((p.x + 1) / 2) * size.width, ((1 - p.y) / 2) * size.height];
+  };
+  const a = toScreen(nearY);
+  const b = toScreen(nearY + 1);
+  if (!a || !b) return null;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  // Under 2 px per world unit the line is nearly a dot (seen from straight above): no stable answer.
+  if (len2 < 4) return null;
+  const t = ((px - a[0]) * dx + (py - a[1]) * dy) / len2;
+  const qx = a[0] + t * dx;
+  const qy = a[1] + t * dy;
+  const ray = new Raycaster();
+  ray.setFromCamera(new Vector2((qx / size.width) * 2 - 1, -(qy / size.height) * 2 + 1), camera);
+  const camPos = new Vector3().setFromMatrixPosition(camera.matrixWorld);
+  const normal = new Vector3(camPos.x - wx, 0, camPos.z - wz);
+  if (normal.lengthSq() < 1e-12) return null;
+  normal.normalize();
+  const hit = new Vector3();
+  if (!ray.ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(normal, new Vector3(wx, 0, wz)), hit)) return null;
+  return hit.y;
 }
 
 /**
@@ -594,7 +736,8 @@ function ResizeHandles({
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
   const gl = useThree((s) => s.gl);
-  const grab = useRef<{ handle: ResizeHandle; clientY: number; value: number } | null>(null);
+  /** `axisY`: height under the pointer at the grab (3D view only, see `heightUnderPointer`); null = screen-delta drag. */
+  const grab = useRef<{ handle: ResizeHandle; clientY: number; value: number; axisY: number | null } | null>(null);
 
   useEffect(() => {
     if (!active) {
@@ -611,7 +754,16 @@ function ResizeHandles({
         const hit = floorPoint(camera, size, event.clientX - rect.left, event.clientY - rect.top);
         if (hit) onMove(Math.hypot(hit.x - wx, hit.z - wz));
       } else {
-        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera));
+        if (g.axisY !== null) {
+          // 3D: the height under the cursor, offset by where on the handle the grab was.
+          const rect = canvas.getBoundingClientRect();
+          const y = heightUnderPointer(camera, size, event.clientX - rect.left, event.clientY - rect.top, wx, wz, g.axisY);
+          if (y !== null) {
+            onMove(g.value + (y - g.axisY));
+            return;
+          }
+        }
+        onMove(g.value + (g.clientY - event.clientY) * heightPerPixel(camera, size.height, new Vector3(wx, g.value, wz)));
       }
     };
     const up = () => {
@@ -635,7 +787,12 @@ function ResizeHandles({
     if (event.button !== 0) return;
     claimPointer(event.nativeEvent);
     event.stopPropagation();
-    grab.current = { handle, clientY: event.nativeEvent.clientY, value };
+    let axisY: number | null = null;
+    if (handle === 'height' && (camera as PerspectiveCamera).isPerspectiveCamera) {
+      const rect = gl.domElement.getBoundingClientRect();
+      axisY = heightUnderPointer(camera, size, event.nativeEvent.clientX - rect.left, event.nativeEvent.clientY - rect.top, wx, wz, topY);
+    }
+    grab.current = { handle, clientY: event.nativeEvent.clientY, value, axisY };
     onStart(object.id, handle);
   };
   return (

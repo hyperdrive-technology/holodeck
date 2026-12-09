@@ -12,7 +12,7 @@ import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CHROMIUM } from '../test-support/chromium';
 import { artifactsDir } from '../visual/io';
-import { collectPageLog, launchRenderBrowser, startHarness, waitForRendered, type Harness } from '../test-support/render-harness';
+import { collectPageLog, launchRenderBrowser, settle, startHarness, waitForRendered, type Harness } from '../test-support/render-harness';
 
 let harness: Harness;
 let browser: Browser;
@@ -152,6 +152,79 @@ describe.skipIf(!CHROMIUM)('ProcessEditor.exportImage (tiled PNG)', () => {
     }
   }, 120_000);
 
+  it('exports from a requested view (3D from behind, 2D) and gives the user their view back (holodeck#354)', async () => {
+    const { page, logs } = await open('mode=run');
+    try {
+      const mode = () => page.locator('[data-view-mode]').first().getAttribute('data-view-mode');
+      // The user turned the view first (Q): their iso pose is off home and the editor's stored
+      // 3D orbit is stale. Neither may leak into, or be overwritten by, the export views.
+      const home = (await page.locator('canvas').screenshot()).toString('base64');
+      await page.getByTestId('process-editor').focus();
+      await page.keyboard.press('q');
+      await settle(page);
+      const before = (await page.locator('canvas').screenshot()).toString('base64');
+      expect((await diff(page, before, home)).mean).toBeGreaterThan(3); // Q really turned it
+      const plain = await run(page, { scale: 1, tileSize: 1024 });
+      const behind = await run(page, { scale: 1, tileSize: 1024, view: { mode: '3d', yaw: Math.PI / 4 + Math.PI, elevation: 0.5 } });
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-3d-behind.png'), Buffer.from(behind.png, 'base64'));
+      expect(behind).toMatchObject({ width: PANE.width, height: PANE.height });
+      const d3 = await diff(page, behind.png, plain.png);
+      expect(d3.contentA, logs.join('\n')).toBeGreaterThan(0.01); // a real picture (0.018 measured after #387: a perspective plant is small in the frame; blank = 0)
+      expect(d3.mean, JSON.stringify(d3)).toBeGreaterThan(3); // and a different one
+      const top = await run(page, { scale: 1, tileSize: 1024, view: { mode: '2d' } });
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-2d.png'), Buffer.from(top.png, 'base64'));
+      expect((await diff(page, top.png, plain.png)).mean).toBeGreaterThan(3);
+      // The user's own view is back (after the canvas animates back): same mode, same picture as before the exports.
+      await settle(page);
+      expect(await mode()).toBe('iso');
+      const after = (await page.locator('canvas').screenshot()).toString('base64');
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-after.png'), Buffer.from(after, 'base64'));
+      writeFileSync(path.join(artifactsDir('render'), 'export-view-before.png'), Buffer.from(before, 'base64'));
+      const back = await diff(page, after, before);
+      expect(back.mean, JSON.stringify(back)).toBeLessThan(1);
+      // An export without a view after them is the plain view again.
+      const again = await run(page, { scale: 1, tileSize: 1024 });
+      expect((await diff(page, again.png, plain.png)).mean).toBeLessThan(0.5);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('an export view aborted before it ever showed leaves the user\'s gestures working (GPT review of holodeck#383)', async () => {
+    const { page } = await open('mode=run');
+    try {
+      const zoom = async () => Number(await page.getByTestId('process-editor').getAttribute('data-zoom'));
+      const outcome = await page.evaluate(() =>
+        (window as unknown as { __export: { abortSoon(o: unknown): Promise<string> } }).__export.abortSoon({ view: { mode: '3d', yaw: 4 } }),
+      );
+      expect(outcome).toBe('aborted by test');
+      await settle(page);
+      const before = await zoom();
+      const box = (await page.locator('canvas').boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -120);
+      await settle(page);
+      expect(await zoom()).toBeGreaterThan(before);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('rejects an invalid export view with every problem, and the next export still works', async () => {
+    const { page } = await open('mode=run');
+    try {
+      const message = await page.evaluate(() =>
+        (window as unknown as { __export: { error(o: unknown): Promise<string | null> } }).__export.error({ view: { mode: 'iso', elevation: 0.5, zoom: 2 } }),
+      );
+      expect(message).toMatch(/^ImageExportError: invalid export view: /);
+      expect(message).toContain('view.zoom: unknown field');
+      expect(message).toContain('view.elevation: only for mode "3d"');
+      expect(await run(page, { scale: 1, tileSize: 1024 })).toMatchObject({ width: PANE.width });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
   it('hides the selection and tool overlays in the export', async () => {
     const { page } = await open();
     try {
@@ -183,6 +256,53 @@ describe.skipIf(!CHROMIUM)('ProcessEditor.exportImage (tiled PNG)', () => {
       expect(await page.evaluate(() => (window as any).__export.run({ abortNow: true }).then(() => 'ok', (e: Error) => e.message))).toBe('aborted by test');
       const after = await run(page, { scale: 1 });
       expect(after).toMatchObject({ width: PANE.width, height: PANE.height });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('does not retry on an unmounted editor: a scene change during readback then unmount settles every export (holodeck#189)', async () => {
+    const { page } = await open();
+    try {
+      const out = await page.evaluate(() => (window as any).__export.changeAndUnmountDuringReadback() as Promise<{ held: boolean; results: string[] }>);
+      expect(out.held).toBe(true);
+      expect(out.results).toHaveLength(2);
+      for (const r of out.results) expect(r).toMatch(/^ImageExportError: /);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  type RetryOutcome = { changed: number; calls: number; results: string[] };
+  const retry = (page: Page, changes: number) =>
+    page.evaluate((n) => (window as any).__export.changeDuringReadbacks(n) as Promise<RetryOutcome>, changes);
+
+  it('one scene change during capture restarts the export, which then succeeds (holodeck#191)', async () => {
+    const { page } = await open();
+    try {
+      const out = await retry(page, 1);
+      expect(out.changed).toBe(1);
+      // Both queued exports succeed; the first needed a second, full pass.
+      expect(out.results.map((r) => r.split(':')[0])).toEqual(['ok', 'ok']);
+      const tiles = Number(out.results[0]!.split(':')[1]);
+      expect(out.calls).toBe(1 + tiles + tiles);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('continuous changes reject after 3 attempts with the pause-live-data hint and release the queued export (holodeck#191)', async () => {
+    const { page } = await open();
+    try {
+      const out = await retry(page, 3);
+      expect(out.changed).toBe(3);
+      expect(out.results[0]).toMatch(/^SceneChangedError: .*pause live data/);
+      // The queued export was not stuck behind the failure: it ran (quiet scene) and succeeded.
+      expect(out.results[1]).toMatch(/^ok:/);
+      const tiles = Number(out.results[1]!.split(':')[1]);
+      expect(out.calls).toBe(3 + tiles);
+      // And the editor still exports afterwards.
+      expect(await run(page, { scale: 1 })).toMatchObject({ width: PANE.width, height: PANE.height });
     } finally {
       await page.close();
     }

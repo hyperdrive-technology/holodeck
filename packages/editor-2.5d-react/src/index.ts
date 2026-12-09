@@ -5,14 +5,29 @@
  * by a scene JSON file.
  */
 
-export { IsoCanvas, IsoCanvas as HolodeckEditor25D } from './iso/IsoCanvas';
+export { IsoCanvas, IsoCanvas as HolodeckEditor25D, VIEW_MODE_LABELS } from './iso/IsoCanvas';
 export type { IsoCanvasProps, IsoCanvasProps as HolodeckEditor25DProps } from './iso/IsoCanvas';
 export { PROCESS_SNAPSHOT, PROCESS_SNAPSHOT_METRICS, ProcessLineSketch, processMetrics } from './iso/ProcessLineSketch';
 export { ProcessEditor } from './editor/ProcessEditor';
 export type { ProcessEditorChrome, ProcessEditorHandle, ProcessEditorProps } from './editor/ProcessEditor';
+// A view a host asks for (homeView prop, exportImage({ view }); holodeck#354).
+export { MAX_VIEW_DISTANCE, requestHomePose, requestOrbit, requestPoseForMode, sameViewRequest, viewRequestProblems, type EditorViewRequest } from './editor/view-request';
 // Host helpers (holodeck#100) and the editing model (lane E3, holodeck#37).
 export { nextId as nextPlacementId, stampPlacement, DEFAULT_LAYER_ID, DEFAULT_LAYER_NAME } from './editor/editor-state';
 export type { EditorAction, LinkEndName } from './editor/editor-state';
+// Headless editing: the reducer the canvas runs, for hosts that edit a scene
+// without React (`@holodeck/mcp`, packages/mcp). Same actions, same rules, same undo model.
+export {
+  committedScene,
+  createEditorState,
+  editorReducer,
+  emptyScene,
+  selectedObject,
+  EDIT_REJECTED_PREFIX,
+  NO_ROUTE_NOTICE,
+  PASTE_REJECTED_PREFIX,
+  ROUTE_FAILED_NOTICE,
+} from './editor/editor-state';
 export { CAMERA_CHANGE_DEBOUNCE_MS } from './editor/camera';
 export type { EditorCamera } from './editor/camera';
 export { expandGroups, isPlacementEditable, isPlacementHidden, layerIdOf, sceneLayers, visibleObjects } from './editor/layers';
@@ -34,6 +49,7 @@ export {
   Label,
   Mixer,
   Pipe,
+  Riser,
   Shaft,
   Tank,
   TankAgitator,
@@ -100,6 +116,25 @@ export {
   toggleTopDown,
 } from './iso/pose';
 export type { IsoPose } from './iso/pose';
+export {
+  dollyAtScreenPoint,
+  effectiveViewMode,
+  isViewMode,
+  ISO_ELEVATION,
+  MAX_ELEVATION,
+  MAX_ZOOM_3D,
+  MIN_ELEVATION,
+  ORBIT_FOV_DEG,
+  orbitDistance,
+  orbitFromPose,
+  resetOrbit,
+  poseFromOrbit,
+  pressGesture,
+  switchViewMode,
+  VIEW_MODES,
+  zoomForDistance,
+} from './iso/view-mode';
+export type { OrbitPose, PressGesture, ViewMode, ViewState } from './iso/view-mode';
 export { GRID_CELL_SIZE, gridToWorld, parseSceneFile, sceneBounds, worldToGrid } from './iso/scene';
 export type { IsoPlacement, IsoSceneFile, SceneFile, ScenePlacement } from './iso/scene';
 
@@ -109,8 +144,11 @@ export {
   BOB_ANIMATOR,
   BUILTIN_ISO_ANIMATORS,
   FILL_ANIMATOR,
+  fractionOf,
   PULSE_ANIMATOR,
   SPIN_ANIMATOR,
+  TRAVEL_ANIMATOR,
+  TURN_ANIMATOR,
   VISIBLE_ANIMATOR,
 } from './anim/animators';
 export { applyAnimations, planAnimations, useIsoAnimators } from './anim/use-iso-animators';
@@ -143,7 +181,11 @@ export {
   vesselWalls,
   DEFAULT_TANK_CUTOUT,
   ELBOW_BEND_PARAM,
+  planRisers,
+  riserAppearance,
+  vesselUndersideY,
 } from './routing';
+export type { PipeRiser, RiserKind, RiserOptions, RiserPipeEnd, RiserPlan } from './routing';
 export { resolvePipeRuns, pipeRunSpec, fittingInsideVessel } from './iso/pipe-runs';
 export { PIPE_RADIUS, pipeWorldY } from '../assets/process/pipe-math';
 export type { PipeRunSpec, ScenePipeRuns } from './iso/pipe-runs';

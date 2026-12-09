@@ -13,7 +13,10 @@ export {
   isIsoAnimator,
   isIsoInspectorPanel,
   isParamSpec,
+  ISO_PART_ORIGINS,
+  partConnectionProblems,
 } from './kinds';
+export * from './nozzles';
 export {
   IsoRegistryProvider,
   useIsoRegistry,
@@ -36,4 +39,5 @@ export { GlbPart } from './GlbPart';
 export { DataPart, DATA_BLOCK_HEIGHT, LogoPlane } from './DataPart';
 export { ANNOTATION_PARTS, CONNECTOR_PART, ICON_PART, IMAGE_PART } from './annotation-parts';
 export { partScale } from './part-scale';
+export { partAccent, partOriginY, stateAccent } from './part-pose';
 export { formatLabelText, formatLabelValue } from './label-text';

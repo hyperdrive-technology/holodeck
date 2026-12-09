@@ -24,6 +24,12 @@ groups (`placement.group`, Mod+G), z-order (Mod+`[` / `]`), layers (`scene.layer
 click a part, port or cell, then another; drag a selected connector's end handles to
 re-anchor; "+" midpoint handles add waypoints, double-click removes one). Every edit is one undo step. Press `?` for the shortcut list (`editor/shortcuts.ts`).
 
+Drag-and-drop building: dragging or nudging a vessel re-routes the pipes attached to its
+ports live (a run between two moved vessels is translated), as one undo step; Esc cancels the
+drag, Alt moves the part alone. Parts can be dragged from the palette onto the canvas, and a
+port dropped next to a free pipe end snaps onto it. Pipe ends record what they connect to in
+`placement.attach` (inferred for older scenes). Design notes: [docs/routing.md](docs/routing.md#pipes-follow-a-dragged-part-drag-and-drop-building).
+
 ### Host props (Studio, holodeck#100)
 
 ```tsx
@@ -34,6 +40,8 @@ re-anchor; "+" midpoint handles add waypoints, double-click removes one). Every 
   chrome="canvas"                      // or { palette: false, inspector: false, ... }
   camera={storedCamera}                // { zoom, target, yaw?, topDown? }: opens there, no fit
   onCameraChange={saveCamera}          // user zoom / pan / rotate / fit, debounced
+  viewMode={pref}                      // 'iso' | '2d' | '3d' (a per-user preference, not in the document)
+  onViewModeChange={setPref}           // bottom bar toggle, shortcuts 1 / 2 / 3 / X
   placing={armedPartId}                // arm the place tool from a host library
   onPlacingChange={setArmedPartId}
   onPlaced={(placement) => {}}
@@ -42,6 +50,26 @@ re-anchor; "+" midpoint handles add waypoints, double-click removes one). Every 
   editorRef={handle}                   // handle.current.dispatch({ type: 'align', edge: 'min-x' })
 />;
 ```
+
+### View modes: Iso | 2D | 3D
+
+`iso` and `2d` are the orthographic camera (90-degree yaw snaps; the pose decides which).
+`3d` is a perspective free camera around the same look-at point: drag empty canvas to orbit,
+right-drag (or Shift+drag where nothing claims the press) or two-finger scroll to pan, wheel /
+pinch to dolly towards the cursor. Elevation stays between 5 and 89 degrees (never below the
+floor); `zoom` keeps meaning "px per world unit at the look-at point", so the zoom readout,
+fit and the stored camera keep working, and in 3D it may go up to `MAX_ZOOM_3D`. Switching
+animates a dolly zoom from a near-orthographic field of view, so iso -> 3D starts on the same
+picture; leaving 3D snaps to the nearest iso / 2D yaw (instant with `prefers-reduced-motion`).
+Selection, drag-to-move and the resize handles raycast with whichever camera is active, and
+`exportImage` tiles the perspective camera the same way (`setViewOffset`). Maths and the pointer
+mapping: `src/iso/view-mode.ts`; `IsoCanvas` takes the same `viewMode` / `onViewModeChange`
+plus `orbit` / `onOrbitChange`. Q / E (a 90-degree turn) and "reset view" animate in 3D: a host
+that changes `orbit` for such a jump bumps `orbitAnimationKey` in the same update (a drag does
+not, so it stays glued to the pointer). Fit in 3D solves the camera distance against every
+corner of the scene box (`fitPerspectiveView` in `src/editor/fit.ts`), so nothing clips. Floor
+text turns 180 degrees when the camera is on its far side, so labels read left-to-right from any
+direction (`assets/process/label-flip.ts`; the iso home view is unchanged).
 
 `stampPlacement(registry, partId, x, y, { objects })` returns exactly what the palette would
 place, for hosts that add parts themselves.
@@ -57,7 +85,7 @@ const csv = isoComponentsCsv(doc.body, host.registry);
 
 `exportImage` waits for the rendered signal (below) before drawing, hides selection and tool
 overlays, scales screen-space line widths with the picture, and runs one export at a time. Each
-tile is the same orthographic camera narrowed with `setViewOffset`, rendered into an off-screen
+tile is the same camera (orthographic, or perspective in 3D) narrowed with `setViewOffset`, rendered into an off-screen
 output render target (same colour conversion as the canvas) and read back; the screen is never
 resized. Limits: scale <= 8, 16384 px per side, 100 MP (`planExportTiles` throws
 `ExportSizeError`). `toCsv` / `csvCell` prefix text cells that start with `=`, `+`, `-`, `@`, tab
@@ -212,7 +240,16 @@ This package is the `holodeck.iso` engine of the Holodeck packaging contract
 `1.0.0`, document format `holodeck.iso.scene.v1`, kinds `holodeck.iso.{part,theme,animator,inspector}`.
 `validateBody` never throws; it checks structure (via `parseSceneFile`) and bindings, but not
 whether parts are installed, because the host installs libraries after registering the engine.
-For that check too, register `createIsoEngine({ registry: host.registry })` instead.
+That check is the package's `holodeck.document.check` `holodeck.iso.parts-installed`
+(`ISO_PARTS_INSTALLED_CHECK`): with `isoPackage` installed, `host.checkDocument(doc)` reports
+one `UNKNOWN_PART` error per placement whose part no installed package provides, against the
+host's live registry (holodeck#61). `createIsoEngine({ registry: host.registry })` still makes
+`validateBody` strict too; with both, an uninstalled part is reported twice.
+
+**Validators without React.** `@holodeck/editor-2.5d-react/contracts` exports the kind
+descriptors and validators (`ISO_KINDS`, `isIsoPartDefinition`, `isIsoTheme`, …) and
+`HOLODECK_STYLE`, and loads nothing but `@holodeck/sdk` at runtime: for library packages'
+tests, CLIs and indexers (holodeck#137; `src/contracts.test.ts` keeps it that way).
 
 **Built-ins as a package.** `holodeck.package.json` (id `holodeck.iso`, version `1.0.0`) with
 entry `dist/holodeck-package.mjs` (also `@holodeck/editor-2.5d-react/holodeck-package`, and
@@ -245,7 +282,11 @@ registry directly. Use one or the other in a registry: together they collide on 
 `holodeck.document.v1` envelope for saving. `loadIsoDocument(raw, registry?)` accepts an
 envelope or a bare legacy `IsoSceneFile`, and returns `{ document, scene }`. It throws one
 `IsoDocumentError` whose `problems` list every problem: envelope fields, engine and major
-version, the body, and bindings to connections the document does not have. The envelope
+version, the body, and bindings to connections the document does not have. A bare scene has
+no connections, so a bare scene *with bindings* is rejected (with a hint to save it through
+`toIsoDocument(scene, { connections })`), exactly like an envelope whose bindings name a missing
+connection; loading it with dangling bindings would show dead values with no explanation
+(decided in holodeck#61). The envelope
 `theme` wins over `body.theme`, and the envelope `id` is always the loaded `scene.id`
 (`toIsoDocument(scene, { id })` writes it into the body too). `ProcessEditor` resets undo/redo
 on `scene.id`, so two documents saved from one scene must never share it.

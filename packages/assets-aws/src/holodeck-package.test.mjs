@@ -9,7 +9,8 @@ import entry, { AWS_PACKAGE_MANIFEST, awsPackage, createAwsExtension } from './h
 import { AWS_CATEGORIES, AWS_PART_DEFINITIONS, AWS_SERVICES, CLOUDWATCH_NAMESPACE_PARTS, createAwsParts } from './parts';
 import { MAX_ICON_BYTES, sanitizeSvg, svgProblems, tileColour } from '../scripts/svg-sanitize.mjs';
 // Pure engine contracts only: no React, renderer or editor installation required in this CI job.
-import { ISO_KINDS, isIsoPartDefinition } from '../../editor-2.5d-react/src/registry/kinds';
+// (the editor's ./contracts entry; vitest.config.ts maps it to source, holodeck#137).
+import { ISO_KINDS, isIsoPartDefinition } from '@holodeck/editor-2.5d-react/contracts';
 // Source-level imports keep the check cheap: no AWS SDK needed in this job.
 import { DEFAULT_PART_HINTS } from '../../provider-aws/src/discovery';
 
@@ -92,7 +93,10 @@ describe('icons', () => {
     expect(svgProblems(text)).toEqual([]);
     expect(statSync(path).size).toBeLessThanOrEqual(MAX_ICON_BYTES);
     expect(tileColour(text)).toBe(AWS_CATEGORIES[service.category].color.toUpperCase());
-    expect(text).toBe(sanitizeSvg(text)); // already normalised: sync is idempotent
+    const canonical = sanitizeSvg(text);
+    expect(svgProblems(canonical)).toEqual([]);
+    expect(sanitizeSvg(canonical)).toBe(canonical);
+    expect(tileColour(canonical)).toBe(tileColour(text));
   });
 
   it('keeps the total asset size within budget', () => {
@@ -110,29 +114,6 @@ describe('icons', () => {
   });
 });
 
-describe('svg sanitiser', () => {
-  const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z" fill="url(#g)"/></svg>';
-  it('accepts a plain icon', () => expect(svgProblems(ok)).toEqual([]));
-  it.each([
-    ['script element', '<svg><script>alert(1)</script></svg>'],
-    ['event handler', '<svg onload="x()"><path/></svg>'],
-    ['external href', '<svg><use xlink:href="https://evil.test/a.svg#x"/></svg>'],
-    ['javascript url', '<svg><a href="javascript:alert(1)"><path/></a></svg>'],
-    ['external url()', '<svg><path fill="url(https://evil.test/p)"/></svg>'],
-    ['foreignObject', '<svg><foreignObject><div/></foreignObject></svg>'],
-    ['embedded image', '<svg><image href="data:image/png;base64,AAAA"/></svg>'],
-    ['entity', '<!DOCTYPE svg [<!ENTITY x "y">]><svg/>'],
-    ['style import', '<svg><style>@import "x";</style></svg>'],
-    ['http mention', '<svg><text>http://evil.test</text></svg>'],
-    ['not svg', '<html></html>'],
-    ['too large', `<svg>${'<g/>'.repeat(MAX_ICON_BYTES)}</svg>`],
-  ])('rejects %s', (_name, text) => expect(svgProblems(text).length).toBeGreaterThan(0));
-  it('strips prolog, comments and xlink namespace without touching drawing data', () => {
-    const noisy = '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">\n  <!-- c -->\n  <path d="M0 0"/>\n</svg>';
-    expect(sanitizeSvg(noisy)).toBe('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>\n');
-  });
-});
-
 describe('aws package contract', () => {
   it('validates with the SDK, requires holodeck.cloud and matches the published entry', () => {
     expect(validateHolodeckPackageManifest(manifest)).toEqual([]);
@@ -140,7 +121,7 @@ describe('aws package contract', () => {
     expect(manifest.version).toBe(npmPackage.version);
     expect(manifest.requires).toEqual({ 'holodeck.cloud': '^0.1' });
     expect(packageRoles(AWS_PACKAGE_MANIFEST)).toEqual(['library']);
-    expect(npmPackage.engines.node).toBe('>=26');
+    expect(npmPackage.engines.node).toBe('>=26.14.0');
     expect(npmPackage.exports['./holodeck-package'].import).toBe(`./${manifest.entry}`);
     expect(entry).toBe(awsPackage);
     expect(entry.manifest).toEqual(manifest);

@@ -50,6 +50,9 @@ export type ShortcutId =
   | 'view-rotate-left'
   | 'view-rotate-right'
   | 'toggle-2d'
+  | 'view-iso'
+  | 'view-2d'
+  | 'view-3d'
   | 'fit'
   | 'help';
 
@@ -67,7 +70,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'select-tool', keys: ['V'], label: 'Select tool', group: 'Tools' },
   { id: 'pipe-tool', keys: ['P'], label: 'Pipe tool', group: 'Tools' },
   { id: 'connector-tool', keys: ['C'], label: 'Connector tool (click a part or port, then another)', group: 'Tools' },
-  { id: 'cancel', keys: ['Escape'], label: 'Cancel the tool / clear the selection', group: 'Tools' },
+  { id: 'cancel', keys: ['Escape'], label: 'Cancel the tool or a move in progress / clear the selection', group: 'Tools' },
   { id: 'undo', keys: ['Mod+Z'], label: 'Undo', group: 'Edit' },
   { id: 'redo', keys: ['Mod+Shift+Z', 'Mod+Y'], label: 'Redo', group: 'Edit' },
   { id: 'delete', keys: ['Delete', 'Backspace'], label: 'Delete the selection', group: 'Edit' },
@@ -80,7 +83,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'ungroup', keys: ['Mod+Shift+G'], label: 'Ungroup', group: 'Edit' },
   { id: 'rotate-left', keys: ['BracketLeft'], label: 'Rotate the selection left 90°', group: 'Arrange' },
   { id: 'rotate-right', keys: ['BracketRight'], label: 'Rotate the selection right 90°', group: 'Arrange' },
-  { id: 'nudge-left', keys: ['ArrowLeft'], label: 'Move the selection 1 cell (-x)', group: 'Arrange' },
+  { id: 'nudge-left', keys: ['ArrowLeft'], label: 'Move the selection 1 cell (-x); attached pipes follow', group: 'Arrange' },
   { id: 'nudge-right', keys: ['ArrowRight'], label: 'Move the selection 1 cell (+x)', group: 'Arrange' },
   { id: 'nudge-up', keys: ['ArrowUp'], label: 'Move the selection 1 cell (-y)', group: 'Arrange' },
   { id: 'nudge-down', keys: ['ArrowDown'], label: 'Move the selection 1 cell (+y)', group: 'Arrange' },
@@ -95,7 +98,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'reroute', keys: ['R'], label: 'Reroute the selected pipe run', group: 'Arrange' },
   { id: 'view-rotate-left', keys: ['Q'], label: 'Rotate the view left', group: 'View' },
   { id: 'view-rotate-right', keys: ['E'], label: 'Rotate the view right', group: 'View' },
-  { id: 'toggle-2d', keys: ['X'], label: 'Toggle 2D / 2.5D', group: 'View' },
+  { id: 'toggle-2d', keys: ['X'], label: 'Toggle 2D / isometric', group: 'View' },
+  { id: 'view-iso', keys: ['1'], label: 'Isometric view', group: 'View' },
+  { id: 'view-2d', keys: ['2'], label: 'Top-down 2D view', group: 'View' },
+  { id: 'view-3d', keys: ['3'], label: '3D view (free camera)', group: 'View' },
   { id: 'fit', keys: ['F'], label: 'Fit the scene', group: 'View' },
   { id: 'help', keys: ['?'], label: 'Show / hide this help', group: 'View' },
 ];
@@ -105,9 +111,13 @@ export const POINTER_GESTURES: ReadonlyArray<{ keys: string; label: string }> = 
   { keys: 'Click', label: 'Select a part (selects its whole group)' },
   { keys: 'Shift+Click', label: 'Add / remove a part from the selection' },
   { keys: 'Shift+Drag', label: 'Marquee select on empty floor' },
-  { keys: 'Drag', label: 'Move the selection / pan on empty floor' },
+  { keys: 'Drag', label: 'Move the selection (attached pipes follow) / pan on empty floor' },
+  { keys: 'Alt+Drag', label: 'Move parts without their pipes (detaches them)' },
+  { keys: 'Esc while dragging', label: 'Cancel the move (everything goes back)' },
   { keys: 'Space+Drag', label: 'Pan' },
-  { keys: 'Wheel', label: 'Zoom' },
+  { keys: 'Wheel', label: 'Zoom (dolly towards the cursor in 3D)' },
+  { keys: 'Drag (3D view)', label: 'Orbit around the look-at point, on empty floor' },
+  { keys: 'Right-drag / Shift+Drag (3D view)', label: 'Pan' },
 ];
 
 interface Combo {
