@@ -50,6 +50,7 @@ export {
   findAnimNodes,
   findPorts,
   finishForMaterialName,
+  materialFinishForName,
   resetHolodeckStyleWarnings,
 } from './apply-style';
 export type { ApplyStyleOverrides } from './apply-style';

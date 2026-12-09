@@ -81,6 +81,8 @@ export {
   findAnimNodes,
   findPorts,
   finishForMaterialName,
+  materialFinishForName,
+  MATERIAL_FINISH_NAMES,
 } from '../assets/process';
 export { HolodeckStyleProvider, useHolodeckStyle } from '../assets/process/style-context';
 export { annotationStyle, HOLODECK_ANNOTATION_STYLE } from '../assets/process/style';
