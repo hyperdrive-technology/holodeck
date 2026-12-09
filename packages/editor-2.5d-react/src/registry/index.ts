@@ -1,5 +1,5 @@
 export * from './types';
-export { placementFootprint, resolveParams, snapParamValue } from './params';
+export { placementFootprint, placementPorts, resolveParams, snapParamValue } from './params';
 export {
   ISO_KINDS,
   ISO_PART_KIND,

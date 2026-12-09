@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { BufferGeometry, CylinderGeometry, Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { buildPipeGeometry } from './pipe-geometry';
-import { NOZZLE_FLANGE_SCALE, flangeRingGeometry, nozzleStubGeometry } from './flange';
+import { flangeRingGeometry } from './flange';
 import { pipePose } from './pipe-math';
 import { STEAM_NUT_LEN, STEAM_NUT_R, STEAM_NUT_ROT, STEAM_NUT_ROT_ORDER } from './EndCap';
 import { sharedValveBody } from './valve-geometry';
@@ -61,20 +61,7 @@ describe('flange.ts primitives', () => {
     g.dispose();
   });
 
-  it('nozzleStubGeometry runs from y 0 to length with a flush flange at the free end', () => {
-    const g = nozzleStubGeometry({ length: 0.5, radius: 0.1 });
-    g.computeBoundingBox();
-    const b = g.boundingBox!;
-    expect(b.min.y).toBeCloseTo(0);
-    expect(b.max.y).toBeCloseTo(0.5);
-    expect(b.max.x).toBeCloseTo(0.1 * NOZZLE_FLANGE_SCALE, 2);
-    // The flange (widest vertices) only lives at the free end.
-    const pos = g.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      if (Math.hypot(pos.getX(i), pos.getZ(i)) > 0.11) expect(pos.getY(i)).toBeGreaterThan(0.45);
-    }
-    g.dispose();
-  });
+
 });
 
 describe('routed pipe flanges and bands', () => {

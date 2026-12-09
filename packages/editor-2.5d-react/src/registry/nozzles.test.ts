@@ -163,6 +163,14 @@ describe('partNozzles', () => {
     expect(partNozzles({ nozzles, nozzlesOf: () => ({ c: { at: [0, 0] } as unknown as IsoNozzle }) }, place())).toBe(nozzles);
   });
 
+  // #228 review: a part that sizes its ports per placement (portsOf: the built-in tank's radius / preset)
+  // exposes its nozzles where routing attaches, not at the static ports.
+  it('legacy nozzles follow portsOf when there is a placement', () => {
+    const sized = { ...def, portsOf: () => ({ a: { x: 2, y: 0, dir: 'e' as const } }) };
+    expect(partNozzles(sized, place())).toEqual({ a: { at: [2, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
+    expect(partNozzles(sized)).toEqual({ a: { at: [1, PIPE_Y, 0], facing: '+x', size: 'DN50' } });
+  });
+
   it('nozzlesOf needs the placement: without one the static set is used', () => {
     const nozzles = { b: nozzle([0, 1, 0], '+y') };
     expect(partNozzles({ nozzles, nozzlesOf: () => ({}) })).toBe(nozzles);

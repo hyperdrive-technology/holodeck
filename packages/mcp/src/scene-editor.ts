@@ -17,6 +17,7 @@ import {
   EDIT_REJECTED_PREFIX,
   editorReducer,
   PASTE_REJECTED_PREFIX,
+  placementPorts,
   type EditorAction,
   type EditorState,
   type IsoPartDefinition,
@@ -169,9 +170,11 @@ export class SceneEditor {
   portCell(end: PortEnd): PointEnd {
     const obj = this.object(end.id);
     const def = this.part(obj.object);
-    const port = def?.ports?.[end.port];
+    // The placement's own ports (a built-in tank sizes them from its radius / preset), as routing does.
+    const ports = placementPorts(def, obj);
+    const port = Object.prototype.hasOwnProperty.call(ports, end.port) ? ports[end.port] : undefined;
     if (!port) {
-      const names = Object.keys(def?.ports ?? {});
+      const names = Object.keys(ports);
       throw new ToolError(`object "${end.id}" (${obj.object}) has no port "${end.port}"`, [names.length ? `its ports: ${names.join(', ')}` : 'it has no ports; connect to a point {x, y} instead'], 'not_found');
     }
     const turns = ((Math.round((obj.rotation ?? 0) / QUARTER) % 4) + 4) % 4;

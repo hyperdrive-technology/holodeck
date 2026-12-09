@@ -1,10 +1,32 @@
+import { useFrame } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHolodeckStyle } from './style-context';
 import type { Object3D } from 'three';
 import { modelUrl } from '../models';
-import { findAnimNodes } from './apply-style';
+import { authoredName, findAnimNodes } from './apply-style';
 import { HolodeckModel } from './HolodeckModel';
 import { agitatedVesselScale, mixerGlbStyle, MIXER_GLB, type MixerShade } from './agitated-vessel';
+import { createCameraFacingInput, cutawayLocalTurn, cutawayWorldTurn, parentWallYaw, readCameraFacing } from './cutaway-facing';
+
+/**
+ * mixer.glb's windowed shell: the nodes that turn so the cutaway faces the camera, like Tank's shell group
+ * (holodeck#387). The housing, inlet / outlet nozzles, ports, agitator and liquid stay put. Authored with
+ * identity transforms on the vessel axis, so writing `rotation.y` turns them about it.
+ */
+export const MIXER_SHELL_PREFIX = 'shell.';
+
+/** The GLB's shell nodes under `root` (MIXER_SHELL_PREFIX). */
+export function mixerShellNodes(root: Object3D | null): Object3D[] {
+  const out: Object3D[] = [];
+  root?.traverse((o) => {
+    // The authored name: GLTFLoader strips '.', so `shell.band` arrives as object.name 'shellband'.
+    if (authoredName(o).startsWith(MIXER_SHELL_PREFIX)) out.push(o);
+  });
+  return out;
+}
+
+/** Reused per frame by every agitated vessel (useFrame callbacks run one at a time). */
+const _cam = createCameraFacingInput();
 
 /**
  * The agitated vessel as the Blender mixer (mixer.glb): replaces the
@@ -72,6 +94,18 @@ export function AgitatedVessel({
     liquid.scale.y = Math.max(0.001, Math.min(1, fill));
     liquid.visible = fill > 0;
   }, [root, fill]);
+  // Cutaway faces the camera (Des, 2026-12-06; Tank.tsx useCutawayFacing): same turn, applied to the shell
+  // nodes in their parent's frame. rotation.y only: no React state, no re-render.
+  const shell = useMemo(() => mixerShellNodes(root), [root]);
+  useFrame(({ camera }) => {
+    const parent = shell[0]?.parent;
+    if (!parent) return;
+    parent.updateWorldMatrix(true, false);
+    const e = parent.matrixWorld.elements;
+    readCameraFacing(camera, _cam);
+    const turn = cutawayLocalTurn(cutawayWorldTurn(_cam, e[12]!, e[14]!), parentWallYaw(e));
+    for (const node of shell) node.rotation.y = turn;
+  });
   return (
     <group name={AGITATED_VESSEL_NODE} position={[0, floorY, 0]} scale={[scale.xz, scale.y, scale.xz]}>
       <HolodeckModel
