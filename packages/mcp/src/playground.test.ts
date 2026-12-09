@@ -41,6 +41,8 @@ interface FakeTab {
   readonly doc: Doc;
   /** `edit` or `viewer`. */
   view: string;
+  /** The canvas view mode the tab reports (holodeck#354); undefined = an older tab that does not. */
+  viewMode?: string;
   handle: Handler;
 }
 
@@ -61,6 +63,7 @@ function fakeTab(): FakeTab {
             etag: etag(),
             document: doc,
             tab: tab.view,
+            ...(tab.viewMode ? { viewMode: tab.viewMode } : {}),
             save: { status: 'saved', revision: version, dirty: false },
             selectedId: null,
             busy: null,
@@ -286,6 +289,40 @@ describe('playground_state / playground_screenshot', () => {
     expect(written.isError, written.text).toBe(false);
     expect(written.data).toMatchObject({ inline: false, bytes: big.byteLength, out: 'shots/big.png' });
     expect((await readFile(join(h.dir, 'shots/big.png'))).byteLength).toBe(big.byteLength);
+  });
+
+  it('state reports the view mode the user sees; an older tab without it reports none (holodeck#354)', async () => {
+    tab.viewMode = '3d';
+    expect((await h.call('playground_state')).data).toMatchObject({ viewMode: '3d' });
+    tab.viewMode = undefined;
+    expect((await h.call('playground_state')).data).not.toHaveProperty('viewMode');
+  });
+
+  it('screenshot passes view / azimuth / elevation / distance to the tab as an editor view (radians from the home yaw)', async () => {
+    const r = await h.call('playground_screenshot', { view: '3d', azimuth: 180, elevation: 60, distance: 25 });
+    expect(r.isError, r.text).toBe(false);
+    const sent = bridge.requests.at(-1) as { method: string; params: { scale: number; view: Record<string, number | string> } };
+    expect(sent.method).toBe('screenshot');
+    expect(sent.params.scale).toBe(1);
+    expect(sent.params.view.mode).toBe('3d');
+    expect(sent.params.view.yaw).toBeCloseTo(Math.PI / 4 + Math.PI, 12);
+    expect(sent.params.view.elevation).toBeCloseTo(Math.PI / 3, 12);
+    expect(sent.params.view.distance).toBe(25);
+    // Only the azimuth: no mode (the tab keeps its own), iso yaw turned one Q.
+    await h.call('playground_screenshot', { azimuth: 90 });
+    const azOnly = bridge.requests.at(-1) as unknown as { params: { view: Record<string, number> } };
+    expect(Object.keys(azOnly.params.view)).toEqual(['yaw']);
+    expect(azOnly.params.view.yaw).toBeCloseTo((3 * Math.PI) / 4, 12);
+  });
+
+  it('screenshot refuses elevation / distance without view 3d, before asking the tab', async () => {
+    const before = bridge.requests.length;
+    const r = await h.call('playground_screenshot', { view: 'iso', elevation: 40, distance: 10 });
+    expect(r.isError).toBe(true);
+    expect(r.data.error?.code).toBe('invalid_view');
+    expect(r.text).toMatch(/elevation: only with view "3d"/);
+    expect(r.text).toMatch(/distance: only with view "3d"/);
+    expect(bridge.requests.length).toBe(before);
   });
 
   it('screenshot refuses to write at tier read', async () => {

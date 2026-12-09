@@ -10,6 +10,8 @@ export type { IsoCanvasProps, IsoCanvasProps as HolodeckEditor25DProps } from '.
 export { PROCESS_SNAPSHOT, PROCESS_SNAPSHOT_METRICS, ProcessLineSketch, processMetrics } from './iso/ProcessLineSketch';
 export { ProcessEditor } from './editor/ProcessEditor';
 export type { ProcessEditorChrome, ProcessEditorHandle, ProcessEditorProps } from './editor/ProcessEditor';
+// A view a host asks for (homeView prop, exportImage({ view }); holodeck#354).
+export { MAX_VIEW_DISTANCE, requestHomePose, requestOrbit, requestPoseForMode, sameViewRequest, viewRequestProblems, type EditorViewRequest } from './editor/view-request';
 // Host helpers (holodeck#100) and the editing model (lane E3, holodeck#37).
 export { nextId as nextPlacementId, stampPlacement, DEFAULT_LAYER_ID, DEFAULT_LAYER_NAME } from './editor/editor-state';
 export type { EditorAction, LinkEndName } from './editor/editor-state';

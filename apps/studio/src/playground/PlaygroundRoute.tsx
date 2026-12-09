@@ -319,6 +319,7 @@ function PlaygroundWorkspace({
   // dialog owns the working copy, as the canvas keyboard does.
   const bridge = useMcpBridge(session, {
     tab,
+    viewMode,
     blocked: rebuilding ? 'the playground is being rebuilt' : conflict ? 'a save conflict dialog is open' : resetOpen ? 'the reset dialog is open' : null,
   });
 

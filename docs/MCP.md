@@ -36,6 +36,20 @@ the picture is exactly the studio's:
    mode with no chrome.
 3. The capture waits on `data-render-state`.
 
+**View and camera (holodeck#354).** `scene_render` and `playground_screenshot`
+take optional `view` (`iso` | `2d` | `3d`), `azimuth` (degrees around the
+vertical axis from the home view, the way Q turns it: 0 = home, 90 = one Q
+turn, 180 = from behind) and, for `3d` only, `elevation` (degrees, 5 to 89)
+and `distance` (world units from the look-at point; default: fitted). Elevation
+or distance without `view: "3d"` is `invalid_view`, not ignored. `src/view.ts`
+converts them to the editor's `EditorViewRequest` (radians, editor yaw
+convention). `scene_render` puts it in `window.__HOLODECK_RENDER_VIEW__`; the
+`/render` route mounts the editor straight in that mode (`viewMode`) and fits
+from that direction (`homeView`). `playground_screenshot` passes it to
+`exportImage({ view })`: the tab draws the export from that view, fitted, and
+then returns to the user's own view (the user's camera is never changed).
+`playground_state` reports the tab's `viewMode`.
+
 `unsupported`, invalid input, a timeout and a flat image are all errors. CI
 runs the real-build test in the studio job, after the studio build, on
 SwiftShader WebGPU.
@@ -99,9 +113,10 @@ MCP server ──ws (agent token, no Origin)──▶ bridge ◀──ws (sessio
   - the reducer refuses the scene (`invalid_edit`, with the `Edit rejected:`
     notice).
 - **Read back.** `playground_state` returns the working copy, saved or not,
-  plus the active tab, save status, selection, connection states and bounded
-  live values. `playground_screenshot` is the canvas's own PNG export, so it
-  shows live values and the current camera. Without WebGPU it is an error,
+  plus the active tab, view mode, save status, selection, connection states and
+  bounded live values. `playground_screenshot` is the canvas's own PNG export,
+  so it shows live values and the current camera, or the view and camera it is
+  given (see Rendering). Without WebGPU it is an error,
   never a blank image.
 - **Providers.** `provider_connect` applies the studio's credential rules
   (`src/connections/credentials.ts`) on both ends. Secrets are never sent:

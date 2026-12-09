@@ -56,6 +56,7 @@ import {
   type SessionState,
 } from './studio';
 import { DEFAULT_TIER, TIERS, tierAllows, type Tier } from './tiers';
+import { viewInputShape, viewMeta, viewRequestFromArgs } from './view';
 import { serialised, Workspace } from './workspace';
 
 /** Room left for an edit acknowledgement: well under MAX_RESULT_CHARS, so it can never be refused after a save. */
@@ -689,7 +690,7 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
     {
       title: 'Render a document',
       description:
-        'A PNG of the document as the studio draws it (run mode, scene fitted, params as stored; no live data), captured in headless Chromium with WebGPU. No WebGPU, a refused document, a timeout or a flat image is an explicit error, never a blank picture. Optionally also writes the PNG to `out` (.png, needs tier author). A PNG over ' +
+        'A PNG of the document as the studio draws it (run mode, scene fitted, params as stored; no live data), captured in headless Chromium with WebGPU. Default: the iso home view; `view` (iso / 2d / 3d), `azimuth` (degrees from the home view, like Q turns: 180 = from behind) and, for 3d, `elevation` (degrees) and `distance` (world units) look from elsewhere, still fitted. No WebGPU, a refused document, a timeout or a flat image is an explicit error, never a blank picture. Optionally also writes the PNG to `out` (.png, needs tier author). A PNG over ' +
         `${MAX_IMAGE_BYTES / 1024 / 1024} MB` +
         ' is not returned inline: too_large, or with `out` the file is written and only its metadata returned (inline: false). Needs the studio build (apps/studio: pnpm build).',
       tier: 'read',
@@ -699,6 +700,7 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
         height: z.number().int().min(MIN_SIDE).max(MAX_SIDE).default(800),
         out: z.string().min(1).max(MAX_PATH_LENGTH).optional(),
         overwrite: z.boolean().default(false),
+        ...viewInputShape,
       },
       annotations: READ,
     },
@@ -707,9 +709,10 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
         throw new ToolError(`writing a render needs tier "author"; this server runs at "${context.tier}"`, [], 'tier');
       }
       if (args.out !== undefined) workspace.lexical(args.out, '.png');
+      const view = viewRequestFromArgs(args);
       const loaded = await load(pathOf(args.path));
-      const png = await context.renderer.render(loaded.document, { width: args.width, height: args.height });
-      const meta: Record<string, unknown> = { path: loaded.path, etag: loaded.etag, width: args.width, height: args.height, bytes: png.byteLength };
+      const png = await context.renderer.render(loaded.document, { width: args.width, height: args.height }, view);
+      const meta: Record<string, unknown> = { path: loaded.path, etag: loaded.etag, width: args.width, height: args.height, ...viewMeta(args), bytes: png.byteLength };
       if (args.out !== undefined) meta.out = (await workspace.writeData(args.out, png, args.overwrite ? undefined : null, '.png')).path;
       // Too big to return inline (MAX_IMAGE_BYTES): with `out` the file is
       // written anyway and only the metadata comes back; without it, too_large.
@@ -764,7 +767,7 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
     'playground_state',
     {
       title: 'Read the live playground',
-      description: `The scene open in the playground tab, as the user sees it (saved or not): etag (pass it to edits), active tab (edit / viewer; edits need edit), save status, selection, why edits would wait (busy), connection states and live values. view "summary" lists objects compactly, "full" returns the document. Scene tools edit it with path "${PLAYGROUND_PATH}".`,
+      description: `The scene open in the playground tab, as the user sees it (saved or not): etag (pass it to edits), active tab (edit / viewer; edits need edit), view mode (iso / 2d / 3d), save status, selection, why edits would wait (busy), connection states and live values. view "summary" lists objects compactly, "full" returns the document. Scene tools edit it with path "${PLAYGROUND_PATH}".`,
       tier: 'read',
       input: {
         view: z.enum(['summary', 'full']).default('summary'),
@@ -778,6 +781,7 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
       const loaded = { path: PLAYGROUND_PATH, etag: String(state.etag), document };
       const live = {
         tab: state.tab,
+        ...(state.viewMode ? { viewMode: state.viewMode } : {}),
         save: state.save,
         selectedId: state.selectedId,
         busy: state.busy,
@@ -795,12 +799,13 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
     {
       title: 'Screenshot the playground',
       description:
-        'A PNG of the playground canvas as the user sees it now (live values, current camera). scale 1–4 multiplies the canvas size. Optionally also writes it to `out` (.png, needs tier author).',
+        'A PNG of the playground canvas as the user sees it now (live values, current camera). scale 1–4 multiplies the canvas size. With `view` / `azimuth` / `elevation` / `distance` (same meaning as scene_render) the capture is drawn from that view, fitted, and the tab goes back to the user\'s view afterwards (they see it switch briefly). Optionally also writes it to `out` (.png, needs tier author).',
       tier: 'read',
       input: {
         scale: z.number().min(1).max(4).default(1),
         out: z.string().min(1).max(MAX_PATH_LENGTH).optional(),
         overwrite: z.boolean().default(false),
+        ...viewInputShape,
       },
       annotations: READ,
     },
@@ -809,10 +814,11 @@ export async function createHolodeckMcpServer(options: HolodeckMcpOptions): Prom
         throw new ToolError(`writing a screenshot needs tier "author"; this server runs at "${context.tier}"`, [], 'tier');
       }
       if (args.out !== undefined) workspace.lexical(args.out, '.png');
-      const shot = (await context.bridge.call('screenshot', { scale: args.scale })) as ScreenshotResult;
+      const view = viewRequestFromArgs(args);
+      const shot = (await context.bridge.call('screenshot', view ? { scale: args.scale, view } : { scale: args.scale })) as ScreenshotResult;
       if (typeof shot?.data !== 'string') throw new ToolError('the playground returned no image', [], 'playground');
       const png = new Uint8Array(Buffer.from(shot.data, 'base64'));
-      const meta: Record<string, unknown> = { path: PLAYGROUND_PATH, width: shot.width, height: shot.height, bytes: png.byteLength };
+      const meta: Record<string, unknown> = { path: PLAYGROUND_PATH, width: shot.width, height: shot.height, ...viewMeta(args), bytes: png.byteLength };
       if (args.out !== undefined) meta.out = (await workspace.writeData(args.out, png, args.overwrite ? undefined : null, '.png')).path;
       // Same oversize rule as scene_render: written to `out`, not inlined.
       if (meta.out !== undefined && imageTooLarge(png)) {

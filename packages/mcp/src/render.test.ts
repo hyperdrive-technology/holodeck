@@ -92,7 +92,16 @@ root.setAttribute('data-testid', 'render');
 root.style.cssText = 'width:100vw;height:100vh;background:#fff';
 document.body.appendChild(root);
 if (!doc) root.setAttribute('data-render-input', 'missing');
-else if (mode === 'invalid') {
+else if (mode === 'echo-view') {
+  // Hands the view global back through the refusal path, so a test can see what the page got.
+  root.setAttribute('data-render-input', 'invalid');
+  const li = document.createElement('li');
+  li.textContent = JSON.stringify(window.__HOLODECK_RENDER_VIEW__ ?? null);
+  const ul = document.createElement('ul');
+  ul.setAttribute('data-testid', 'render-problems');
+  ul.appendChild(li);
+  root.appendChild(ul);
+} else if (mode === 'invalid') {
   root.setAttribute('data-render-input', 'invalid');
   root.innerHTML = '<ul data-testid="render-problems"><li>body.objects: must be an array</li></ul>';
 } else {
@@ -157,6 +166,20 @@ describe.skipIf(!chromiumPath)('SceneRenderer (fake studio build, real Chromium)
     expect([decoded.width, decoded.height]).toEqual([200, 120]);
     expect(isUniform(png)).toBe(false);
     expect(renderer.running).toBe(true);
+  });
+
+  it('a view reaches the page as RENDER_VIEW_GLOBAL; without one the global is not set (holodeck#354)', async () => {
+    const view = { mode: '3d', yaw: 1.5, elevation: 0.5, distance: 20 };
+    const echoed = async (v?: unknown) => {
+      try {
+        await renderer.render({ name: 'echo-view' }, { width: 200, height: 120 }, v);
+      } catch (error) {
+        return JSON.parse((error as ToolError).problems[0]!) as unknown;
+      }
+      throw new Error('expected a refusal');
+    };
+    expect(await echoed(view)).toEqual(view);
+    expect(await echoed()).toBeNull();
   });
 
   it('unsupported (no WebGPU) is an explicit error, not an image', async () => {
@@ -617,6 +640,58 @@ describe.skipIf(!chromiumPath || !studioBuilt)('scene_render against the real st
       await h.close();
     }
   }, 180_000);
+
+  it('renders from a requested view: 3d from behind and 2d differ from the iso default (holodeck#354)', async () => {
+    const h = await harness();
+    try {
+      await h.call('scene_new', { path: 'starter.holodeck.json', template: 'starter' });
+      const shot = async (args: Record<string, unknown>) => {
+        const raw = await h.client.callTool({ name: 'scene_render', arguments: { width: 640, height: 400, ...args } }, undefined, { timeout: 170_000 });
+        const content = raw.content as Array<{ type: string; data?: string; text?: string }>;
+        if (raw.isError) {
+          expect(process.env.CI, content[0]?.text).toBeFalsy();
+          expect(JSON.stringify(raw.structuredContent)).toContain('"unsupported"');
+          return null;
+        }
+        return Buffer.from(content[0]!.data!, 'base64');
+      };
+      const iso = await shot({});
+      if (!iso) return;
+      const behind = (await shot({ view: '3d', azimuth: 180, elevation: 30 }))!;
+      const top = (await shot({ view: '2d' }))!;
+      // Same default as before: an explicit iso at azimuth 0 is the same picture.
+      const isoExplicit = (await shot({ view: 'iso', azimuth: 0 }))!;
+      for (const png of [behind, top]) expect(isUniform(png)).toBe(false);
+      const meanDiff = (a: Buffer, b: Buffer) => {
+        const pa = PNG.sync.read(a).data;
+        const pb = PNG.sync.read(b).data;
+        let sum = 0;
+        for (let i = 0; i < pa.length; i += 4) for (let k = 0; k < 3; k++) sum += Math.abs(pa[i + k]! - pb[i + k]!);
+        return sum / ((pa.length / 4) * 3);
+      };
+      expect(meanDiff(behind, iso)).toBeGreaterThan(2);
+      expect(meanDiff(top, iso)).toBeGreaterThan(2);
+      expect(meanDiff(isoExplicit, iso)).toBeLessThan(0.5);
+      if (process.env.HOLODECK_MCP_SHOTS) {
+        await writeFile(join(process.env.HOLODECK_MCP_SHOTS, 'scene-render-view-3d-behind.png'), behind);
+        await writeFile(join(process.env.HOLODECK_MCP_SHOTS, 'scene-render-view-2d.png'), top);
+      }
+    } finally {
+      await h.close();
+    }
+  }, 300_000);
+
+  it('refuses elevation / distance without view 3d before rendering anything', async () => {
+    const h = await harness();
+    try {
+      await h.call('scene_new', { path: 'starter.holodeck.json', template: 'starter' });
+      const r = await h.call('scene_render', { view: 'iso', elevation: 30 });
+      expect(r.isError).toBe(true);
+      expect(r.data.error?.code).toBe('invalid_view');
+    } finally {
+      await h.close();
+    }
+  });
 
   it('renders the playground starter, or says WebGPU is missing (never a blank image)', async () => {
     const h = await harness();

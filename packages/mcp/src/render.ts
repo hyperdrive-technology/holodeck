@@ -46,6 +46,8 @@ export const RENDER_ARGS: readonly string[] = [
 export const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 /** Matches apps/studio/src/render/render-input.ts RENDER_INPUT_GLOBAL. */
 export const RENDER_INPUT_GLOBAL = '__HOLODECK_RENDER__';
+/** Matches apps/studio/src/render/render-input.ts RENDER_VIEW_GLOBAL: the optional view (holodeck#354, src/view.ts). */
+export const RENDER_VIEW_GLOBAL = '__HOLODECK_RENDER_VIEW__';
 /** Matches apps/studio/src/render/render-input.ts RENDER_MODEL_FORMAT: the input is one GLB, not a document. */
 export const RENDER_MODEL_FORMAT = 'holodeck.render-model.v1';
 /** Where the page fetches a model render's GLB; answered from memory by the capture (page.route), never from disk. */
@@ -164,7 +166,7 @@ const defaultLaunch = (executablePath: string, args: readonly string[]): Promise
 
 type Session = { browser: Browser; server: Server; baseUrl: string };
 /** One capture: the route input, plus files the page may fetch that are answered from memory (path -> bytes). */
-type Job = { input: unknown; files?: Readonly<Record<string, Uint8Array>> };
+type Job = { input: unknown; view?: unknown; files?: Readonly<Record<string, Uint8Array>> };
 
 /** A model render: one GLB placed at the origin of a one-object scene. */
 export interface ModelRenderInput {
@@ -249,9 +251,12 @@ export class SceneRenderer {
     }
   }
 
-  /** Render `document` at `width` x `height` CSS px (device scale 1). One at a time. */
-  render(document: unknown, size: { width: number; height: number }): Promise<Buffer> {
-    return this.enqueue({ input: document }, size);
+  /**
+   * Render `document` at `width` x `height` CSS px (device scale 1). One at a time.
+   * `view` (an editor `EditorViewRequest`, see src/view.ts) picks the mode and camera; default: the iso home view.
+   */
+  render(document: unknown, size: { width: number; height: number }, view?: unknown): Promise<Buffer> {
+    return this.enqueue(view === undefined ? { input: document } : { input: document, view }, size);
   }
 
   /**
@@ -320,6 +325,14 @@ export class SceneRenderer {
       },
       { key: RENDER_INPUT_GLOBAL, value: job.input },
     );
+    if (job.view !== undefined) {
+      await page.addInitScript(
+        ({ key, value }) => {
+          (window as unknown as Record<string, unknown>)[key] = value;
+        },
+        { key: RENDER_VIEW_GLOBAL, value: job.view },
+      );
+    }
     await page.goto(`${baseUrl}/render`);
     let outcome: Outcome;
     try {

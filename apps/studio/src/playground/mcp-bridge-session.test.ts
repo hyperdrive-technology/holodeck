@@ -49,6 +49,7 @@ function harness(overrides: Partial<PlaygroundBridgeDeps> = {}) {
   const live = {
     doc: makeDoc(),
     tab: 'edit',
+    viewMode: 'iso',
     blocked: null as string | null,
     hasEditor: true,
     /** The canvas reports committed changes (false: an editor that never commits). */
@@ -99,6 +100,7 @@ function harness(overrides: Partial<PlaygroundBridgeDeps> = {}) {
     doc: () => live.doc,
     editor: () => (live.hasEditor ? editor : null),
     tab: () => live.tab,
+    viewMode: () => live.viewMode,
     blocked: () => live.blocked,
     save: () => ({ status: 'saved', revision: 3, dirty: false }),
     selectedId: () => live.selectedId,
@@ -148,7 +150,7 @@ describe('state', () => {
     h.live.selectedId = 'tank-1';
     const s = await h.state();
     expect(s.document).toBe(h.live.doc);
-    expect(s).toMatchObject({ tab: 'edit', save: { status: 'saved', revision: 3, dirty: false }, selectedId: 'tank-1', busy: null, connections: {} });
+    expect(s).toMatchObject({ tab: 'edit', viewMode: 'iso', save: { status: 'saved', revision: 3, dirty: false }, selectedId: 'tank-1', busy: null, connections: {} });
     expect(s.etag).toMatch(/^[a-z0-9]+\.\d+$/);
   });
 
@@ -171,6 +173,7 @@ describe('state', () => {
       doc: () => a.live.doc,
       editor: () => a.editor,
       tab: () => 'edit',
+      viewMode: () => 'iso',
       blocked: () => null,
       save: () => ({ status: 'saved', revision: 0, dirty: false }),
       selectedId: () => null,
@@ -700,6 +703,36 @@ describe('screenshot', () => {
     expect(error.message).toContain('WebGPU is not available');
     h.exportImage.mockRejectedValueOnce('plain string');
     expect((await bridgeError(h.handle('screenshot', {}))).message).toContain('plain string');
+  });
+
+  it('reports the view mode the user sees (holodeck#354)', async () => {
+    const h = harness();
+    h.live.viewMode = '3d';
+    expect(await h.handle('state', {})).toMatchObject({ viewMode: '3d' });
+  });
+
+  it('passes a view to the export (holodeck#354); no view = the current view', async () => {
+    const h = harness();
+    const view = { mode: '3d', yaw: 1.2, elevation: 0.5, distance: 30 };
+    await h.handle('screenshot', { scale: 2, view });
+    expect(h.exportImage).toHaveBeenLastCalledWith({ scale: 2, view });
+    await h.handle('screenshot', { scale: 2 });
+    expect(h.exportImage).toHaveBeenLastCalledWith({ scale: 2 });
+    await h.handle('screenshot', { view: { mode: 'iso', yaw: 0 } });
+    expect(h.exportImage).toHaveBeenLastCalledWith({ scale: 1, view: { mode: 'iso', yaw: 0 } });
+  });
+
+  it('refuses an invalid view with every problem listed, before capturing', async () => {
+    const h = harness();
+    const error = await bridgeError(h.handle('screenshot', { view: { mode: 'side', elevation: 0.5, zoom: 2 } }));
+    expect(error.code).toBe('invalid');
+    expect(error.problems).toEqual([
+      'view.zoom: unknown field',
+      'view.mode: must be "iso", "2d" or "3d"',
+      expect.stringContaining('view.elevation: only for mode "3d"'),
+    ]);
+    expect((await bridgeError(h.handle('screenshot', { view: '3d' }))).problems).toEqual(['view: must be an object']);
+    expect(h.exportImage).not.toHaveBeenCalled();
   });
 
   it('refuses before the canvas exists (busy)', async () => {

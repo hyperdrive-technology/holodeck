@@ -107,14 +107,18 @@ Where pipes connect to a part, in 3D, with a size (`src/registry/nozzles.ts`, ex
 
 **Grid ports are the floor router's view of nozzles.** A horizontal nozzle at its size's pipe height
 on a grid line implies a port (`gridPortOfNozzle`): the grid node at or behind the face, heading the
-way it faces. A part may still declare `ports` (and parts without nozzles keep working: `partNozzles`
-exposes their ports as DN50 nozzles at pipe height), but where a port and a nozzle share an id they
-must agree, or the definition is rejected (`portNozzleConflicts`). Inline parts keep their
-coincident centre ports.
+way it faces. Ports and pipe heights are world offsets; nozzles are in the model frame, so a part's
+`scale` applies to nozzles before the comparison. A part may still declare `ports`: every port with no
+nozzle of the same id is exposed by `partNozzles` as a DN50 nozzle at pipe height (so parts without
+nozzles keep working, and declaring nozzles for some ports never hides the others). Where a port and
+a nozzle share an id they must agree, or the definition is rejected (`portNozzleConflicts`). Inline
+parts keep their coincident centre ports.
 
 **One resolver.** `nozzleWorld(def, placement, id, nozzle, params)` puts a face in the world with the
 same transform `GlbPart` applies to the model (cell centre, `origin` / `heightParam` lift, `scale`,
-yaw). It is the function snapping, routing and pipe drawing are moving onto (connections plan,
+yaw). `placementNozzlesWorld(def, placement)` resolves a whole placement with the params the
+renderer gets (spec defaults under the placement's values; pass `resolveParams(..., metrics)` for live
+values, and the scene's tuned pipe radius if it is not the default). It is the function snapping, routing and pipe drawing are moving onto (connections plan,
 phase 2); today they still use grid ports and their own height rules.
 
 ## Connectors

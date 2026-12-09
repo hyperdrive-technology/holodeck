@@ -14,7 +14,7 @@
  * scene meanwhile the tab refuses (`conflict`) and the server recomputes.
  */
 
-import { EDIT_REJECTED_PREFIX, editorReducer, type EditorState, type IsoMetrics, type IsoSceneFile, type ProcessEditorHandle } from '@holodeck/editor-2.5d-react';
+import { EDIT_REJECTED_PREFIX, editorReducer, viewRequestProblems, type EditorState, type EditorViewRequest, type IsoMetrics, type IsoSceneFile, type ProcessEditorHandle } from '@holodeck/editor-2.5d-react';
 import { HOLODECK_KINDS, type ConnectionState, type ContributionRegistry, type HolodeckProvider, type ProviderConnection, type SignalNode } from '@holodeck/sdk';
 import { connectionConfigProblems } from '../connections/credentials';
 import {
@@ -42,6 +42,8 @@ export interface PlaygroundBridgeDeps {
   doc: () => IsoDoc;
   editor: () => ProcessEditorHandle | null;
   tab: () => string;
+  /** The canvas view mode now (`iso` | `2d` | `3d`). */
+  viewMode: () => string;
   /** A dialog that owns the working copy is open (reset, conflict, rebuilding): edits wait. */
   blocked: () => string | null;
   save: () => { status: string; revision: number; dirty: boolean };
@@ -116,6 +118,7 @@ export function createPlaygroundBridgeHandler(deps: PlaygroundBridgeDeps): Playg
       etag: etagOf(doc),
       document: doc,
       tab: deps.tab(),
+      viewMode: deps.viewMode(),
       save: deps.save(),
       selectedId: deps.selectedId(),
       busy: busy(),
@@ -218,9 +221,12 @@ export function createPlaygroundBridgeHandler(deps: PlaygroundBridgeDeps): Playg
     const editor = deps.editor();
     if (!editor) throw new BridgeError('the canvas is not ready', 'busy');
     const scale = typeof params?.scale === 'number' && params.scale >= 1 && params.scale <= 4 ? params.scale : 1;
+    const view = params?.view;
+    const problems = viewRequestProblems(view, { requireMode3d: true });
+    if (problems.length) throw new BridgeError('invalid view for the screenshot', 'invalid', problems);
     let image;
     try {
-      image = await editor.exportImage({ scale });
+      image = await editor.exportImage(view === undefined ? { scale } : { scale, view: view as EditorViewRequest });
     } catch (error) {
       throw new BridgeError(`the playground could not capture its canvas: ${error instanceof Error ? error.message : String(error)}`, 'unsupported');
     }
