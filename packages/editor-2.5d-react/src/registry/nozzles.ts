@@ -440,7 +440,8 @@ export function placementNozzlesWorld(
 
 /** A grid port this module can compute with: finite numeric `x` / `y` and a compass `dir`. */
 function isGridPort(port: unknown): port is IsoPartPort {
-  return isObj(port) && isFiniteNum(port.x) && isFiniteNum(port.y) && hasOwn(HEADING_FACING, port.dir as string);
+  // `typeof` first: `hasOwnProperty` coerces its key, and `{ toString: null }` throws on that.
+  return isObj(port) && isFiniteNum(port.x) && isFiniteNum(port.y) && typeof port.dir === 'string' && hasOwn(HEADING_FACING, port.dir);
 }
 
 /** `scale` if finite and positive, else 1 (same rule as `partScale`). */

@@ -479,6 +479,20 @@ describe('malformed ports in exported validation', () => {
     expect(portNozzleConflicts(def)).toEqual(['ports.p must be { x, y, dir } with finite x, y and dir n, e, s or w']);
   });
 
+  // Claude delta review of #411: the heading is a property key, so a hostile `dir` must be type-checked first.
+  it('a hostile dir is skipped or reported in every path, never coerced', () => {
+    const port = { x: 1, y: 1, dir: { toString: null } };
+    const twin = { nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: port } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(twin)).not.toThrow();
+    expect(portNozzleConflicts(twin)).toEqual([]);
+    const sameId = { nozzles: { p: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: port } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(portNozzleConflicts(sameId)).toEqual(['ports.p must be { x, y, dir } with finite x, y and dir n, e, s or w']);
+    const empty = { nozzles: {}, ports: { p: port } } as unknown as Parameters<typeof partNozzles>[0];
+    expect(() => partNozzles(empty)).not.toThrow();
+    expect(partNozzles(empty)).toEqual({});
+    expect(() => partConnectionProblems(sameId as unknown as Record<string, unknown>)).not.toThrow();
+  });
+
   it('partNozzles skips a malformed legacy port instead of throwing', () => {
     const def = { ports: { p: hostile, ok: { x: 0, y: 0, dir: 'n' } }, nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') } } as unknown as Parameters<typeof partNozzles>[0];
     expect(() => partNozzles(def)).not.toThrow();
