@@ -23,6 +23,7 @@ import { useThree } from '@react-three/fiber';
 import { useImperativeHandle, type Ref } from 'react';
 import { Material, Object3D, RenderTarget, type Camera, type OrthographicCamera, type Scene } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
+import type { EditorViewRequest } from '../editor/view-request';
 import { DEFAULT_EXPORT_SCALE, DEFAULT_EXPORT_TILE_SIZE, exportLineScale, planExportTiles, unpadRows, type TilePlan } from './tiles';
 
 export interface ImageExportOptions {
@@ -32,6 +33,15 @@ export interface ImageExportOptions {
   tileSize?: number;
   /** Cancels between tiles; the promise rejects with the signal's reason. */
   signal?: AbortSignal;
+  /**
+   * Draw the export from this view instead of the user's (holodeck#354,
+   * editor/view-request.ts): its mode (default: the current one), direction
+   * (default: home) and 3D distance, fitted to the scene. The canvas shows it
+   * while the export runs and goes back to the user's view afterwards; the
+   * user's camera is never changed. An invalid view rejects with
+   * `ImageExportError` listing every problem.
+   */
+  view?: EditorViewRequest;
 }
 
 export interface ExportedImage {

@@ -49,6 +49,22 @@ function Harness() {
       const image = await editorRef.current!.exportImage({ ...options, signal: controller.signal });
       return { width: image.width, height: image.height, tiles: image.tiles, type: image.blob.type, png: await blobToBase64(image.blob) };
     },
+    /**
+     * Start an export, then abort it a few microtasks later: after it set its view (if any) but
+     * before React commits, so the view is set and cleared in one batch (GPT review of holodeck#383).
+     */
+    async abortSoon(options: ImageExportOptions) {
+      const controller = new AbortController();
+      const pending = editorRef.current!.exportImage({ ...options, signal: controller.signal });
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      controller.abort(new Error('aborted by test'));
+      try {
+        await pending;
+        return 'resolved';
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
     async error(options: ImageExportOptions) {
       try {
         await editorRef.current!.exportImage(options);
