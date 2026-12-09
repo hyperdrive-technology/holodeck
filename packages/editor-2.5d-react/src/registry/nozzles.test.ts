@@ -318,7 +318,7 @@ describe('validation of malformed input', () => {
   it('partConnectionProblems reports a null port instead of throwing', () => {
     const item = { nozzles: { a: nozzle([1, PIPE_Y, 0], '+x') }, ports: { a: null } } as unknown as Record<string, unknown>;
     expect(() => partConnectionProblems(item)).not.toThrow();
-    expect(partConnectionProblems(item)).toEqual(['ports.a must be an object']);
+    expect(partConnectionProblems(item)).toEqual(['ports.a must be { x, y, dir } with finite x, y and dir n, e, s or w']);
   });
 });
 
@@ -453,5 +453,35 @@ describe('partNozzles caching', () => {
     }
     const out = partNozzles({ nozzles, ports });
     expect(Object.keys(out)).toHaveLength(40);
+  });
+});
+
+// GPT review of #411: malformed ports must never reach arithmetic or string formatting.
+describe('malformed ports in exported validation', () => {
+  const hostile = { x: { toString: null }, y: 0, dir: 'e' };
+
+  it('an empty nozzle map with a hostile port returns [] (as on main), never throws', () => {
+    const def = { nozzles: {}, ports: { p: hostile } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+    expect(partConnectionProblems(def as unknown as Record<string, unknown>)).toEqual([]);
+  });
+
+  it('a hostile port beside another nozzle is skipped by the twin check', () => {
+    const def = { nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: hostile, q: { x: 2, y: 0, dir: 'up' } } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual([]);
+  });
+
+  it('a hostile port sharing a nozzle id is reported without formatting it', () => {
+    const def = { nozzles: { p: nozzle([1, PIPE_Y, 0], '+x') }, ports: { p: hostile } } as unknown as Parameters<typeof portNozzleConflicts>[0];
+    expect(() => portNozzleConflicts(def)).not.toThrow();
+    expect(portNozzleConflicts(def)).toEqual(['ports.p must be { x, y, dir } with finite x, y and dir n, e, s or w']);
+  });
+
+  it('partNozzles skips a malformed legacy port instead of throwing', () => {
+    const def = { ports: { p: hostile, ok: { x: 0, y: 0, dir: 'n' } }, nozzles: { n: nozzle([1, PIPE_Y, 0], '+x') } } as unknown as Parameters<typeof partNozzles>[0];
+    expect(() => partNozzles(def)).not.toThrow();
+    expect(Object.keys(partNozzles(def))).toEqual(['n', 'ok']);
   });
 });
