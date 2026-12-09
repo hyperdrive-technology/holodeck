@@ -26,6 +26,8 @@ export type ResizeHandle = 'radius' | 'height';
 /** Shown when A* finds no clear route and the manhattan L was drawn instead. */
 export const NO_ROUTE_NOTICE = 'No clear route — drew a straight L';
 export const ROUTE_FAILED_NOTICE = 'No route drawn — no replacement geometry';
+/** Prefix of the notice an edit the reducer refused leaves (the scene, history and revision are unchanged). */
+export const EDIT_REJECTED_PREFIX = 'Edit rejected';
 export {
   INLINE_PARTS_NO_ROUTE_NOTICE,
   REROUTE_FAILED_NOTICE,
@@ -219,6 +221,22 @@ export type EditorAction =
    * transient editing state are reset (see `loadDocument`).
    */
   | { type: 'load'; scene: IsoSceneFile }
+  /**
+   * Commit a scene computed outside the editor as ONE undo step: an agent's
+   * edit arriving over the MCP playground bridge (holodeck docs/MCP.md), which
+   * ran these same reducer actions headlessly on a copy. Unlike `load` it is
+   * a commit (history, `revision`, `onChange`). Must keep `scene.id` (a
+   * different document is refused); validated like any commit (geometry, new
+   * placements' part types). Ignored in run mode like every edit. The editor
+   * keeps the given object as its scene (as `load` does), so a host can tell
+   * when it was committed; don't mutate it afterwards.
+   *
+   * `expectRevision`: refused (a notice, no change) when the editor is no
+   * longer at that `revision`, i.e. another commit (a user edit still queued
+   * behind this action) landed first and the scene was computed from older
+   * state, so applying it would silently drop that commit.
+   */
+  | { type: 'apply-scene'; scene: IsoSceneFile; expectRevision?: number }
   | { type: 'set-read-only'; readOnly: boolean }
   | { type: 'cancel' };
 
@@ -756,7 +774,7 @@ function reduceChecked(state: EditorState, action: EditorAction): EditorState {
   try {
     next = reduce(state, action);
   } catch (error) {
-    return { ...state, notice: `Edit rejected: ${error instanceof Error ? error.message : String(error)}` };
+    return { ...state, notice: `${EDIT_REJECTED_PREFIX}: ${error instanceof Error ? error.message : String(error)}` };
   }
   // Reject the whole edit, preserving scene, selection, history and revision.
   // Pointer previews only change one placement's geometry, never its id/type.
@@ -785,7 +803,7 @@ function reduceChecked(state: EditorState, action: EditorAction): EditorState {
         }
       }
     } catch (error) {
-      return { ...state, notice: `Edit rejected: ${error instanceof Error ? error.message : String(error)}` };
+      return { ...state, notice: `${EDIT_REJECTED_PREFIX}: ${error instanceof Error ? error.message : String(error)}` };
     }
   }
   if (next.pipeStart === null && next.pipeStartHeading !== null) {
@@ -948,7 +966,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         return state;
       }
       if (!Number.isFinite(action.value)) {
-        return { ...state, notice: 'Edit rejected: resize value must be finite' };
+        return { ...state, notice: `${EDIT_REJECTED_PREFIX}: resize value must be finite` };
       }
       const objects = state.scene.objects.map((o) => {
         if (o.id !== resize.id) {
@@ -1155,6 +1173,16 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       });
     case 'load':
       return loadDocument(state, action.scene);
+    case 'apply-scene':
+      if (action.scene.id !== state.scene.id) {
+        return { ...state, notice: `${EDIT_REJECTED_PREFIX}: the scene is for document "${action.scene.id}", not "${state.scene.id}"` };
+      }
+      if (action.expectRevision !== undefined && action.expectRevision !== state.revision) {
+        return { ...state, notice: `${EDIT_REJECTED_PREFIX}: the scene changed since this edit was computed` };
+      }
+      // Any gesture in progress is dropped (commit clears drag / resize); the
+      // host refuses an apply mid-gesture before it gets here.
+      return commit(state, action.scene, { linkDrag: null, pipeStart: null, pipeStartHeading: null, linkStart: null });
     case 'set-read-only':
       return action.readOnly === state.readOnly
         ? state

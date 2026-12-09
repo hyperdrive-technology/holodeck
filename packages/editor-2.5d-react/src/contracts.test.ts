@@ -93,8 +93,13 @@ describe('@holodeck/editor-2.5d-react/contracts', () => {
     expect(contracts.HOLODECK_STYLE).toBe(HOLODECK_STYLE);
     expect(Object.keys(contracts).sort()).toEqual(
       [
+        'BUILTIN_ISO_ANIMATORS',
         'HOLODECK_STYLE',
         'ISO_ANIMATOR_KIND',
+        'ISO_PART_ORIGINS',
+        'applyAnimations',
+        'fractionOf',
+        'planAnimations',
         'ISO_INSPECTOR_KIND',
         'ISO_KINDS',
         'ISO_PART_KIND',
@@ -104,6 +109,27 @@ describe('@holodeck/editor-2.5d-react/contracts', () => {
         'isIsoPartDefinition',
         'isIsoTheme',
         'isParamSpec',
+        'partConnectionProblems',
+        // Connection contract (registry/nozzles.ts).
+        'DEFAULT_PIPE_SIZE',
+        'MAX_NOZZLE_OFFSET',
+        'NOZZLE_ENDS',
+        'NOZZLE_FACINGS',
+        'NOZZLE_ROLES',
+        'PIPE_SIZES',
+        'PIPE_SIZE_IDS',
+        'facingVector',
+        'gridPortOfNozzle',
+        'isPipeSize',
+        'nozzleMapProblems',
+        'nozzleOfGridPort',
+        'nozzleProblems',
+        'nozzleWorld',
+        'partNozzles',
+        'pipeAxisY',
+        'pipeSizeOfRadius',
+        'placementNozzlesWorld',
+        'portNozzleConflicts',
       ].sort(),
     );
   });

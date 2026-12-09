@@ -215,6 +215,10 @@ describe('controlled camera', () => {
 
   it('clamps zoom and compares with a tolerance', () => {
     expect(clampCamera({ zoom: 9999, target: [0, 0, 0] }).zoom).toBe(80);
+    // 3D allows closer (MAX_ZOOM_3D); 2D and iso keep the ortho range (holodeck#353 review).
+    expect(clampCamera({ zoom: 300, target: [0, 0, 0] }, '3d').zoom).toBe(300);
+    expect(clampCamera({ zoom: 9999, target: [0, 0, 0] }, '3d').zoom).toBe(400);
+    expect(clampCamera({ zoom: 300, target: [0, 0, 0] }, '2d').zoom).toBe(80);
     expect(sameCamera({ zoom: 20, target: [0, 0, 0] }, { zoom: 20 + 1e-9, target: [0, 0, 0], yaw: 0, topDown: false })).toBe(true);
     expect(sameCamera({ zoom: 20, target: [0, 0, 0] }, { zoom: 21, target: [0, 0, 0] })).toBe(false);
     expect(sameCamera(null, null)).toBe(true);

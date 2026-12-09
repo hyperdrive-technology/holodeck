@@ -9,20 +9,17 @@ import {
   frustumMeridianSegments,
   frustumProfile,
   legPositions,
-  heelSurfaceY,
-  facetedRadiusAt,
-  interiorRingArc,
-  interiorRimHeights,
-  interiorRingSegments,
   mergeTankParams,
-  MIXER_WINDOW_DEG,
-  MIXER_WINDOW_YAW,
   segmentsInsideWindow,
   sphereLatitudeArcs,
   sphereMeridiansFromCylinderThetas,
   spherePhiFromCylinderTheta,
   tankLayout,
   tankWindow,
+  backWallThetas,
+  backWallRadius,
+  cylinderMeridianSegmentsAt,
+  TANK_LIQUID_OPACITY,
   vesselFootprint,
   vesselPorts,
   FLASK_MERIDIAN_STEP,
@@ -33,7 +30,7 @@ import { TANK_PRESETS } from './tank-presets';
 
 const win = tankWindow(TANK_WINDOW_DEG, TANK_WINDOW_YAW);
 
-describe('cutout: outer outline geometry never enters the window arc', () => {
+describe('cutout: outline geometry never enters the window arc', () => {
   it('wall meridians, top rim and dome lines are generated on the kept arc only', () => {
     const segs = DEFAULT_TANK_PARAMS.radialSegments;
     const wall = cylinderMeridianSegments(1, -1, 1, win.keepStart, win.keepLen, segs, false, FLASK_MERIDIAN_STEP);
@@ -62,11 +59,68 @@ describe('cutout: outer outline geometry never enters the window arc', () => {
     expect(angleOnArc(TANK_WINDOW_YAW * (Math.PI / 180), win.windowStart, win.windowRad)).toBe(true);
   });
 
-  it('ullage cage stays off; the liquid bowl lines are on (seen through the translucent liquid since round 2)', () => {
-    expect(DEFAULT_TANK_PARAMS.showBowl).toBe(true);
+  it('inner mesh lines are off by default (they printed through the cutout)', () => {
+    expect(DEFAULT_TANK_PARAMS.showBowl).toBe(false);
     expect(DEFAULT_TANK_PARAMS.showInnerCage).toBe(false);
-    // Translucent since 2026-10-29 so the interior rings read through it; depthWrite stays on (Tank.tsx LiquidFill).
-    expect(DEFAULT_TANK_PARAMS.liquidOpacity).toBeLessThan(1);
+    expect(DEFAULT_TANK_PARAMS.liquidOpacity).toBe(TANK_LIQUID_OPACITY);
+  });
+});
+
+describe('back-wall verticals seen through the window', () => {
+  const segs = DEFAULT_TANK_PARAMS.radialSegments;
+  const thetas = backWallThetas(segs, win.keepStart, win.keepLen);
+  const wrap = (t: number) => ((t % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+
+  it('are centred directly opposite the window and one facet apart', () => {
+    const opposite = wrap((TANK_WINDOW_YAW * Math.PI) / 180 + Math.PI);
+    expect(thetas.length % 2).toBe(1);
+    expect(wrap(thetas[(thetas.length - 1) / 2]!)).toBeCloseTo(opposite);
+    for (let i = 1; i < thetas.length; i++) expect(thetas[i]! - thetas[i - 1]!).toBeCloseTo((Math.PI * 2) / segs);
+  });
+
+  it('stay inside the kept wall and within the window width, so each is visible through the opening', () => {
+    expect(thetas.length).toBeGreaterThanOrEqual(3);
+    for (const th of thetas) {
+      expect(angleOnArc(th, win.keepStart, win.keepLen)).toBe(true);
+      const opposite = (TANK_WINDOW_YAW * Math.PI) / 180 + Math.PI;
+      expect(Math.abs(wrap(th - opposite + Math.PI) - Math.PI)).toBeLessThanOrEqual(win.windowRad / 2 + 1e-6);
+    }
+  });
+
+  it('stay on the wall that is left when the cutout is wide, and vanish with it', () => {
+    for (const deg of [91, 150, 210, 270, 330, 359, 360]) {
+      const w = tankWindow(deg, TANK_WINDOW_YAW);
+      const ths = backWallThetas(segs, w.keepStart, w.keepLen);
+      if (deg === 360) expect(ths).toEqual([]);
+      for (const th of ths) expect(angleOnArc(th, w.keepStart, w.keepLen), `${deg} deg cutout`).toBe(true);
+    }
+  });
+
+  it('sit inside the liner prism at every supported segment count (the faces are nearer than the corners)', () => {
+    const liner = 0.99;
+    for (const n of [3, 5, 7, 12, 15, 24]) {
+      const r = backWallRadius(liner, n);
+      // Distance from the axis to the liner's flat face along any direction is >= its apothem.
+      expect(r).toBeLessThan(liner * Math.cos(Math.PI / n));
+      expect(r).toBeGreaterThan(liner * Math.cos(Math.PI / n) * 0.95);
+      for (const th of backWallThetas(n, win.keepStart, win.keepLen)) {
+        // Polygon radius in direction th (vertices at multiples of 2π/n).
+        const local = ((th % ((Math.PI * 2) / n)) + (Math.PI * 2) / n) % ((Math.PI * 2) / n) - Math.PI / n;
+        const faceR = (liner * Math.cos(Math.PI / n)) / Math.cos(local);
+        expect(r).toBeLessThan(faceR);
+      }
+    }
+  });
+
+  it('build one vertical per angle at the given radius and height', () => {
+    const pts = cylinderMeridianSegmentsAt(0.7, 0.1, 1.2, thetas);
+    expect(pts.length).toBe(thetas.length * 6);
+    for (let i = 0; i < thetas.length; i++) {
+      const [x0, y0, z0, x1, y1, z1] = Array.from(pts.slice(i * 6, i * 6 + 6));
+      expect(Math.hypot(x0!, z0!)).toBeCloseTo(0.7);
+      expect([x1, z1]).toEqual([x0, z0]);
+      expect([y0, y1]).toEqual([expect.closeTo(0.1), expect.closeTo(1.2)]);
+    }
   });
 });
 
@@ -148,91 +202,5 @@ describe('presets', () => {
     expect(TANK_PRESETS.kettle.radius).toBeCloseTo(0.65, 1);
     expect(TANK_PRESETS.hlt.height).toBe(3);
     expect(TANK_PRESETS.whirlpool.radius * 2).toBeGreaterThan(TANK_PRESETS.whirlpool.height);
-  });
-});
-
-/**
- * Des 2026-10-29: the interior back wall's lines show through the cutaway,
- * like reference.jpg (the outer cage still never enters the window arc).
- * Des 2026-10-30 (round 5): "remove the horizontal rings on the inside of the
- * tank" -- only the structural rims (wall meets floor / dish and dome / lid)
- * stay, and the seams end on them.
- */
-describe('interior back-wall rings (seen through the window)', () => {
-  const thetaOf = (x: number, z: number) => Math.atan2(x, z);
-  const segs = 15;
-  const facetStep = win.keepLen / segs;
-
-  it('ring heights are only the two structural rims (no hoops between them), bottom to top', () => {
-    expect(interiorRimHeights(-1, 1)).toEqual([-1, 1]);
-    expect(interiorRimHeights(1, 1)).toEqual([]);
-    expect(interiorRimHeights(1, -1)).toEqual([]);
-    expect(DEFAULT_TANK_PARAMS.showInteriorRings).toBe(true);
-    expect(DEFAULT_TANK_PARAMS).not.toHaveProperty('interiorHoops');
-  });
-
-  it.each([
-    ['tank', TANK_WINDOW_DEG, TANK_WINDOW_YAW],
-    ['mixer', MIXER_WINDOW_DEG, MIXER_WINDOW_YAW],
-  ])('%s: the ring arc is the back wall opposite the window', (_name, deg, yaw) => {
-    const w = tankWindow(deg, yaw);
-    const arc = interiorRingArc(deg, yaw);
-    const mid = arc.start + arc.len / 2;
-    // Centred half a turn from the window centre, at least as wide as the window.
-    expect(Math.cos(mid - (w.windowStart + w.windowRad / 2))).toBeCloseTo(-1);
-    expect(arc.len).toBeGreaterThanOrEqual(w.windowRad);
-    expect(arc.len).toBeLessThan(w.windowRad + 0.5);
-  });
-
-  it('every ring segment is horizontal, on the back arc, and on the faceted liner', () => {
-    const arc = interiorRingArc(TANK_WINDOW_DEG, TANK_WINDOW_YAW);
-    const heights = interiorRimHeights(-1.5, 1.5);
-    const r = 0.99;
-    const pts = interiorRingSegments(r, heights, arc, win.keepStart, facetStep);
-    expect(pts.length % 6).toBe(0);
-    const ys = new Set<number>();
-    for (let i = 0; i < pts.length; i += 6) {
-      // Horizontal: both ends at the same height.
-      expect(pts[i + 1]).toBeCloseTo(pts[i + 4]);
-      ys.add(Number(pts[i + 1].toFixed(4)));
-      for (const o of [0, 3]) {
-        const x = pts[i + o];
-        const z = pts[i + o + 2];
-        // atan2 wraps to (-pi, pi]; unwrap onto the arc so the facet index matches the generator's.
-        let th = thetaOf(x, z);
-        while (th < arc.start - 1e-6) th += Math.PI * 2;
-        while (th > arc.start + Math.PI * 2) th -= Math.PI * 2;
-        expect(angleOnArc(th, arc.start - 1e-4, arc.len + 2e-4)).toBe(true);
-        // Never inside the window opening itself (that is the front, not the back wall).
-        expect(angleOnArc(th, win.windowStart + 1e-3, win.windowRad - 2e-3)).toBe(false);
-        // On the flat facet, not the circle: a circle bulges outside each facet and the
-        // ring hid behind the liner as a dashed line (first render, 2026-10-29).
-        expect(Math.hypot(x, z)).toBeCloseTo(facetedRadiusAt(r, th, win.keepStart, facetStep), 4);
-      }
-    }
-    expect([...ys].sort((a, b) => a - b)).toEqual(heights.map((h) => Number(h.toFixed(4))));
-  });
-
-  it('facetedRadiusAt is the radius at facet vertices and the apothem mid-facet', () => {
-    expect(facetedRadiusAt(1, 0, 0, 0.4)).toBeCloseTo(1);
-    expect(facetedRadiusAt(1, 0.4, 0, 0.4)).toBeCloseTo(1);
-    expect(facetedRadiusAt(1, 0.2, 0, 0.4)).toBeCloseTo(Math.cos(0.2));
-    expect(facetedRadiusAt(1, 0.2, 0, 0)).toBe(1);
-  });
-});
-
-describe('stand legs', () => {
-  it('no leg stands under the cutaway centre (the iso camera axis, theta 45°)', () => {
-    for (const [x, z] of legPositions(1, 4)) {
-      const th = Math.atan2(x, z);
-      expect(Math.abs(Math.cos(th - Math.PI / 4))).toBeLessThan(0.75);
-    }
-  });
-
-  it('heelSurfaceY is the floor at the axis and rises toward the rim', () => {
-    expect(heelSurfaceY(-1, 1, 0.3, 0)).toBeCloseTo(-1);
-    expect(heelSurfaceY(-1, 1, 0.3, 1)).toBeCloseTo(-0.7);
-    expect(heelSurfaceY(-1, 1, 0.3, 0.5)).toBeGreaterThan(-1);
-    expect(heelSurfaceY(-1, 1, 0, 0.5)).toBe(-1);
   });
 });

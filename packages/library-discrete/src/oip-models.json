@@ -1,0 +1,340 @@
+{
+  "six-axis-robot": {
+    "label": "Six-axis robot",
+    "source": "public/models/SixAxisRobot.glb",
+    "footprint": [
+      2,
+      1
+    ],
+    "size": [
+      1.414,
+      0.786
+    ],
+    "height": 3.335,
+    "anim": {
+      "anim.j1": {
+        "kind": "turn",
+        "axis": "y",
+        "label": "J1 base",
+        "unit": "°",
+        "min": -180,
+        "max": 180,
+        "default": 0,
+        "at": [
+          -0.2289,
+          -0.0072,
+          -0.0162
+        ],
+        "settings": {
+          "axis": "y",
+          "fromDeg": -180,
+          "toDeg": 180,
+          "scale": 360
+        },
+        "valueOffset": 180
+      },
+      "anim.j2": {
+        "kind": "turn",
+        "axis": "z",
+        "label": "J2 shoulder",
+        "unit": "°",
+        "min": -135,
+        "max": 135,
+        "default": -45,
+        "at": [
+          0.4976,
+          0.5456,
+          -0.0138
+        ],
+        "settings": {
+          "axis": "z",
+          "fromDeg": 135,
+          "toDeg": -135,
+          "scale": 270
+        },
+        "valueOffset": 135
+      },
+      "anim.j3": {
+        "kind": "turn",
+        "axis": "z",
+        "label": "J3 elbow",
+        "unit": "°",
+        "min": -160,
+        "max": 160,
+        "default": 90,
+        "at": [
+          0.5012,
+          1.8901,
+          0.0901
+        ],
+        "settings": {
+          "axis": "z",
+          "fromDeg": 160,
+          "toDeg": -160,
+          "scale": 320
+        },
+        "valueOffset": 160
+      },
+      "anim.j4": {
+        "kind": "turn",
+        "axis": "y",
+        "label": "J4 wrist roll",
+        "unit": "°",
+        "min": -180,
+        "max": 180,
+        "default": 25,
+        "at": [
+          0.3876,
+          2.7656,
+          -0.0081
+        ],
+        "settings": {
+          "axis": "y",
+          "fromDeg": -180,
+          "toDeg": 180,
+          "scale": 360
+        },
+        "valueOffset": 180
+      },
+      "anim.j5": {
+        "kind": "turn",
+        "axis": "z",
+        "label": "J5 wrist pitch",
+        "unit": "°",
+        "min": -120,
+        "max": 120,
+        "default": 75,
+        "at": [
+          0.3876,
+          3.0968,
+          -0.0081
+        ],
+        "settings": {
+          "axis": "z",
+          "fromDeg": 120,
+          "toDeg": -120,
+          "scale": 240
+        },
+        "valueOffset": 120
+      },
+      "anim.j6": {
+        "kind": "turn",
+        "axis": "y",
+        "label": "J6 flange",
+        "unit": "°",
+        "min": -360,
+        "max": 360,
+        "default": 0,
+        "at": [
+          0.3876,
+          3.3105,
+          -0.0081
+        ],
+        "settings": {
+          "axis": "y",
+          "fromDeg": -360,
+          "toDeg": 360,
+          "scale": 720
+        },
+        "valueOffset": 360
+      }
+    }
+  },
+  "gantry": {
+    "label": "Gantry",
+    "source": "public/models/Gantry.glb",
+    "footprint": [
+      5,
+      3
+    ],
+    "size": [
+      4.539,
+      2.473
+    ],
+    "height": 1.97,
+    "anim": {
+      "anim.x": {
+        "kind": "travel",
+        "axis": "x",
+        "label": "X carriage (from home end)",
+        "unit": "m",
+        "min": 0,
+        "max": 3.88,
+        "default": 0,
+        "at": [
+          -1.8705,
+          1.15,
+          0.0365
+        ],
+        "settings": {
+          "axis": "x",
+          "distance": 3.88,
+          "scale": 3.88
+        }
+      },
+      "anim.y": {
+        "kind": "travel",
+        "axis": "z",
+        "label": "Y carriage (from home end)",
+        "unit": "m",
+        "min": 0,
+        "max": 1.88,
+        "default": 0,
+        "at": [
+          -1.8705,
+          1.245,
+          -0.9035
+        ],
+        "settings": {
+          "axis": "z",
+          "distance": 1.88,
+          "scale": 1.88
+        }
+      },
+      "anim.z": {
+        "kind": "travel",
+        "axis": "y",
+        "label": "Z lift (down)",
+        "unit": "m",
+        "min": 0,
+        "max": 0.775,
+        "default": 0,
+        "at": [
+          -1.8705,
+          1.97,
+          -0.9035
+        ],
+        "settings": {
+          "axis": "y",
+          "distance": -0.775,
+          "scale": 0.775
+        }
+      }
+    }
+  },
+  "agv": {
+    "label": "AGV (fork truck)",
+    "source": "public/models/AGV.glb",
+    "footprint": [
+      3,
+      2
+    ],
+    "size": [
+      2.758,
+      1.259
+    ],
+    "height": 2.796,
+    "anim": {
+      "anim.forks": {
+        "kind": "travel",
+        "axis": "y",
+        "label": "Fork height",
+        "unit": "m",
+        "min": 0,
+        "max": 1.8,
+        "default": 0,
+        "at": [
+          0.0463,
+          0.0998,
+          0
+        ],
+        "settings": {
+          "axis": "y",
+          "distance": 1.8,
+          "scale": 1.8
+        }
+      },
+      "anim.mast": {
+        "kind": "travel",
+        "axis": "y",
+        "label": "Mast stage (half the fork height)",
+        "unit": "m",
+        "min": 0,
+        "max": 0.9,
+        "default": 0,
+        "at": [
+          -0.7037,
+          -0.0002,
+          0
+        ],
+        "settings": {
+          "axis": "y",
+          "distance": 0.9,
+          "scale": 0.9
+        }
+      },
+      "anim.wheel_lf": {
+        "kind": "spin",
+        "axis": "z",
+        "label": "Wheel LF",
+        "unit": "rpm",
+        "min": -600,
+        "max": 600,
+        "default": 0,
+        "at": [
+          -0.9887,
+          0.1248,
+          0.41
+        ],
+        "settings": {
+          "axis": "z",
+          "rpmScale": -1
+        }
+      },
+      "anim.wheel_lr": {
+        "kind": "spin",
+        "axis": "z",
+        "label": "Wheel LR",
+        "unit": "rpm",
+        "min": -600,
+        "max": 600,
+        "default": 0,
+        "at": [
+          -0.0787,
+          0.1248,
+          0.475
+        ],
+        "settings": {
+          "axis": "z",
+          "rpmScale": -1
+        }
+      },
+      "anim.wheel_rf": {
+        "kind": "spin",
+        "axis": "z",
+        "label": "Wheel RF",
+        "unit": "rpm",
+        "min": -600,
+        "max": 600,
+        "default": 0,
+        "at": [
+          -0.9887,
+          0.1248,
+          -0.41
+        ],
+        "settings": {
+          "axis": "z",
+          "rpmScale": -1
+        }
+      },
+      "anim.wheel_rr": {
+        "kind": "spin",
+        "axis": "z",
+        "label": "Wheel RR",
+        "unit": "rpm",
+        "min": -600,
+        "max": 600,
+        "default": 0,
+        "at": [
+          -0.0787,
+          0.1248,
+          -0.475
+        ],
+        "settings": {
+          "axis": "z",
+          "rpmScale": -1
+        }
+      }
+    }
+  }
+}

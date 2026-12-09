@@ -29,6 +29,12 @@ export const BAR_MUTED = '#666666';
 export const BAR_BTN_BG = '#ffffff';
 export const BAR_BTN_TEXT = '#333333';
 export const BAR_BTN_BORDER = '#dddddd';
+/**
+ * Pressed (active) state of a toolbar toggle, e.g. the Iso | 2D | 3D view mode: dark text on the accent.
+ * White on ACCENT is only 2.28:1 and failed axe in the Hyperdrive brewery e2e right after holodeck#353.
+ */
+export const BAR_BTN_PRESSED_BG = ACCENT;
+export const BAR_BTN_PRESSED_TEXT = '#06202b';
 /** Disabled buttons are exempt from WCAG 1.4.3, so these are deliberately low-contrast. */
 export const BAR_BTN_DISABLED_BG = '#f3f3f3';
 export const BAR_BTN_DISABLED_TEXT = '#bbbbbb';

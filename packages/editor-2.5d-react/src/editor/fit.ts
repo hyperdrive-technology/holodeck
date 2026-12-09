@@ -2,6 +2,7 @@ import type { Vector3Tuple } from 'three';
 import { gridToWorld } from '../iso/grid';
 import { cameraBasis, clampZoom } from '../iso/pan';
 import type { IsoPose } from '../iso/pose';
+import { clampZoomFor, orbitDirection, orbitDistance, ORBIT_FOV_DEG, zoomForDistance } from '../iso/view-mode';
 import type { IsoPlacement, IsoSceneFile } from '../iso/scene';
 import { partScale } from '../registry/part-scale';
 import type { IsoPartDefinition } from '../registry/types';
@@ -23,6 +24,12 @@ const FLAT_HEIGHT: Record<string, number> = { area: 0, label: 0.1, pipe: 0.3, el
 /** Rough vertical extent of one placement; only used to frame the camera, not to draw. */
 function placementHeight(p: IsoPlacement, def: IsoPartDefinition | undefined): number {
   if (p.height !== undefined && p.object !== 'area') return p.height;
+  // A part sized by a height param (resize handles): its height, up to the top handle.
+  const param = def?.resize?.height;
+  if (def && param) {
+    const v = p.params?.[param] ?? def.params[param]?.default;
+    if (typeof v === 'number' && Number.isFinite(v)) return Math.max(v, def.resize?.topY?.(p) ?? v + 0.4);
+  }
   const flat = FLAT_HEIGHT[p.object];
   if (flat !== undefined) return flat;
   return (def?.defaults?.height ?? DEFAULT_PART_HEIGHT) * (def?.model ? partScale(def) : 1);
@@ -116,4 +123,68 @@ export function fitView(
   const raw = Math.min(zoomX, zoomY);
   const zoom = Number.isFinite(raw) ? clampZoom(raw) : 20;
   return { zoom, target: center };
+}
+
+export interface PerspectiveFitOptions extends FitOptions {
+  /** Vertical field of view (degrees) of the 3D camera. Default `ORBIT_FOV_DEG`. */
+  fovDeg?: number;
+}
+
+/**
+ * Zoom and look-at that frame `box` for the 3D (perspective) camera looking
+ * from `orbit` (holodeck#356). Unlike `fitView` x a fudge factor, every one of
+ * the box's eight corners is guaranteed inside the frustum with `margin` to
+ * spare on each side.
+ *
+ * How: in the camera frame (right `r`, up `u`, `dir` = target -> camera) a
+ * corner at offset `p` from the target sits at depth `d - p.dir` and at
+ * `p.r`, `p.u` sideways. It is inside the (margin-shrunk) frustum when
+ * `|p.r| <= tanH * depth` and `|p.u| <= tanV * depth`, i.e. when
+ * `d >= |p.r| / tanH + p.dir` (same with `u`). The smallest `d` that holds for
+ * all eight corners is the exact fit for that target.
+ *
+ * The target stays the box centre, as in `fitView`. It is also the orbit
+ * pivot: centring the projected corners instead (it fills the frame a little
+ * better, the near half of a flat plant comes out bigger) moved the pivot
+ * towards the near edge, and a Q / E turn or an orbit drag then swung the plant
+ * out of frame. Around the box centre a 180-degree turn frames the same.
+ *
+ * Zoom is `zoomForDistance(d)` clamped to the 3D range, so a scene too big
+ * for `MIN_ZOOM` can still overflow (the same limit as the orthographic fit).
+ */
+export function fitPerspectiveView(
+  box: WorldBox,
+  orbit: { yaw: number; elevation: number },
+  viewW: number,
+  viewH: number,
+  { margin = 0.06, fovDeg = ORBIT_FOV_DEG }: PerspectiveFitOptions = {},
+): { zoom: number; target: Vector3Tuple; distance: number } {
+  const dir = orbitDirection(orbit);
+  // Camera basis as `lookAt` builds it with up = +Y: r = normalize(Y x dir), u = dir x r.
+  const rl = Math.hypot(dir[2], dir[0]) || 1;
+  const r: Vector3Tuple = [dir[2] / rl, 0, -dir[0] / rl];
+  const u: Vector3Tuple = [dir[1] * r[2] - dir[2] * r[1], dir[2] * r[0] - dir[0] * r[2], dir[0] * r[1] - dir[1] * r[0]];
+  const usable = 1 - 2 * margin;
+  const tanV = Math.tan((fovDeg * Math.PI) / 360) * usable;
+  const tanH = tanV * (viewW / Math.max(1, viewH));
+  const target: Vector3Tuple = [
+    (box.min[0] + box.max[0]) / 2,
+    (box.min[1] + box.max[1]) / 2,
+    (box.min[2] + box.max[2]) / 2,
+  ];
+  let distance = 0;
+  for (const x of [box.min[0], box.max[0]]) {
+    for (const y of [box.min[1], box.max[1]]) {
+      for (const z of [box.min[2], box.max[2]]) {
+        const o: Vector3Tuple = [x - target[0], y - target[1], z - target[2]];
+        const along = o[0] * dir[0] + o[1] * dir[1] + o[2] * dir[2];
+        const side = Math.abs(o[0] * r[0] + o[1] * r[1] + o[2] * r[2]);
+        const up = Math.abs(o[0] * u[0] + o[1] * u[1] + o[2] * u[2]);
+        distance = Math.max(distance, side / tanH + along, up / tanV + along);
+      }
+    }
+  }
+  if (!(distance > 0) || !Number.isFinite(distance)) return { zoom: 20, target, distance: orbitDistance(20, viewH, fovDeg) };
+  const zoom = clampZoomFor('3d', zoomForDistance(distance, viewH, fovDeg));
+  return { zoom, target, distance: orbitDistance(zoom, viewH, fovDeg) };
 }

@@ -1,15 +1,16 @@
 /**
  * Provider packages the studio installs: the SDK's simulated signals
  * (`holodeck.sim`, demo data and the reference provider), the generic
- * HTTP / JSON provider (`holodeck.http`) and AWS CloudWatch
- * (`aws.cloudwatch`). All go through `HolodeckHost.installPackage`, like any
+ * HTTP / JSON provider (`holodeck.http`), AWS CloudWatch
+ * (`aws.cloudwatch`) and the physics simulation's outputs (`holodeck.physics`). All go through `HolodeckHost.installPackage`, like any
  * other package.
  */
 
 import { createSimProvider, defineHolodeckPackage, HOLODECK_KINDS, parseHolodeckPackageManifest, SIM_PROVIDER_ID } from '@holodeck/sdk';
 import { HTTP_PACKAGE_MANIFEST, httpProviderPackage } from '@holodeck/provider-http';
 import { AWS_PACKAGE_MANIFEST, awsProviderPackage } from '@holodeck/provider-aws';
-import type { StudioPackage } from './studio-host';
+import { PHYSICS_PACKAGE_MANIFEST, physicsProviderPackage } from '@holodeck/physics/holodeck-package';
+import type { StudioPackage } from './document-checks';
 
 /**
  * The SDK ships `createSimProvider` but no package for it; the studio wraps
@@ -42,4 +43,6 @@ export const PROVIDER_PACKAGES: readonly StudioPackage[] = [
   { manifest: SIM_PACKAGE_MANIFEST, module: simPackage },
   { manifest: HTTP_PACKAGE_MANIFEST, module: httpProviderPackage },
   { manifest: AWS_PACKAGE_MANIFEST, module: awsProviderPackage },
+  // Read-only outputs of the running discrete-part simulation (`<placementId>.<output>`).
+  { manifest: PHYSICS_PACKAGE_MANIFEST, module: physicsProviderPackage },
 ];

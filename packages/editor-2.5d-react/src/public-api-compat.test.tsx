@@ -24,7 +24,6 @@ import {
   type TankParams,
 } from './index';
 import type * as Main from './compat/main-types';
-import { tankLinePlan } from '../assets/process/tank-lines';
 
 /** A COMPLETE TankParams as main built it (its DEFAULT_TANK_PARAMS values, typed as main's TankParams). */
 const mainComplete: Main.TankParams = { ...(DEFAULT_TANK_PARAMS as Main.TankParams) };
@@ -47,16 +46,9 @@ describe('TankParams', () => {
     expectTypeOf<Partial<Main.TankParams>>().toMatchTypeOf<NonNullable<Parameters<typeof Tank>[0]['params']>>();
   });
 
-  it('bodyRings / bodyRingWidth are accepted and ignored: interior hoops stay removed', () => {
-    const p = mergeTankParams({});
-    const withOld = mergeTankParams({ bodyRings: 3, bodyRingWidth: 0.02 });
-    expect(JSON.stringify(tankLinePlan(withOld, withOld.top, 3, 1, 0.5))).toBe(JSON.stringify(tankLinePlan(p, p.top, 3, 1, 0.5)));
-  });
-
   it('an optional field left undefined does not erase its default', () => {
-    expect(mergeTankParams({ mixerModel: undefined, interiorMeridianStep: undefined }).interiorMeridianStep).toBe(
-      DEFAULT_TANK_PARAMS.interiorMeridianStep,
-    );
+    expect(mergeTankParams({ mixerModel: undefined }).mixerModel).toBe(DEFAULT_TANK_PARAMS.mixerModel);
+    expect(mergeTankParams({ mixerModel: undefined }).mixerModel).toBe(false);
   });
 });
 

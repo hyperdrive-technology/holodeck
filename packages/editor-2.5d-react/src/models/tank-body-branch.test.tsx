@@ -14,6 +14,13 @@ import { AGITATOR_ANIM_NODE } from '../../assets/process/TankAgitator';
 import { TANK_PRESETS } from '../../assets/process/tank-presets';
 import type { TankParams } from '../../assets/process/tank-params';
 
+// Tank turns its cutaway to face the camera in a useFrame (cutaway-facing.ts, holodeck#387). These tests
+// render the element tree with react-dom/server, outside any R3F Canvas, where useFrame throws.
+vi.mock('@react-three/fiber', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@react-three/fiber')>()),
+  useFrame: () => {},
+}));
+
 // R3F intrinsics (<mesh>, <cylinderGeometry>) are unknown DOM tags to react-dom: silence its casing warnings.
 let quiet: { mockRestore: () => void };
 beforeAll(() => {

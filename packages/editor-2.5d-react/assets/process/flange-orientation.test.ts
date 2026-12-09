@@ -6,9 +6,7 @@
  * local axial coordinate along the world pipe direction, i.e. every ring
  * plane is perpendicular to the run.
  *
- * Regressions this pins: the whirlpool nozzle (was a group yaw + mesh roll
- * on X-axis cylinders, now `tankNozzlePose` + flange.ts `nozzleStubGeometry`) and
- * the steam-out nut (its Euler had a pi/12 yaw that tilted the nut 15° off
+ * Regressions this pins: the steam-out nut (its Euler had a pi/12 yaw that tilted the nut 15° off
  * the +X run).
  */
 import { describe, expect, it } from 'vitest';
@@ -18,16 +16,6 @@ import { NOZZLE_FLANGE_SCALE, flangeRingGeometry, nozzleStubGeometry } from './f
 import { pipePose } from './pipe-math';
 import { STEAM_NUT_LEN, STEAM_NUT_R, STEAM_NUT_ROT, STEAM_NUT_ROT_ORDER } from './EndCap';
 import { sharedValveBody } from './valve-geometry';
-import {
-  DEFAULT_TANK_PARAMS,
-  TANK_NOZZLE_JAMB_OFFSET,
-  TANK_NOZZLE_LEAN,
-  TANK_NOZZLE_RADIUS,
-  mergeTankParams,
-  tankLayout,
-  tankNozzlePose,
-  tankWindow,
-} from './tank-params';
 import { WHIRLPOOL_PRESET } from './tank-presets';
 import { PROCESS_SCENE } from '../../src/iso/load-process-scene';
 import { gridToWorld } from '../../src/iso/grid';
@@ -61,60 +49,6 @@ function expectRingsPerpendicular(
     expect(w.clone().addScaledVector(axisW, -worldAxial).length()).toBeCloseTo(localRadial, 5);
   }
 }
-
-describe('tank nozzle flange', () => {
-  const tankR = WHIRLPOOL_PRESET.radius;
-  const p = mergeTankParams(WHIRLPOOL_PRESET.params);
-  const { keepStart, keepLen } = tankWindow(p.windowDeg, p.windowYawDeg);
-  const theta = keepStart + keepLen - TANK_NOZZLE_JAMB_OFFSET;
-  const nozzleR = tankR * TANK_NOZZLE_RADIUS;
-  const y0 = tankLayout(WHIRLPOOL_PRESET.height, tankR, p).y0;
-  const pose = tankNozzlePose(tankR, theta, y0 + 0.4, 0.3, nozzleR);
-  const axis = new Vector3(...pose.axis);
-  const start = new Vector3(...pose.position);
-  const end = start.clone().addScaledVector(axis, pose.length);
-
-  it('the quaternion turns the geometry axis (+Y) onto the nozzle axis', () => {
-    const y = new Vector3(0, 1, 0).applyQuaternion(new Quaternion(...pose.quaternion));
-    expect(y.distanceTo(axis)).toBeLessThan(1e-9);
-    expect(axis.y).toBeCloseTo(0);
-    expect(axis.length()).toBeCloseTo(1);
-  });
-
-  it('leaves the wall outward, leaning TANK_NOZZLE_LEAN toward the tangent (away from the window)', () => {
-    const normal = new Vector3(Math.sin(theta), 0, Math.cos(theta));
-    const away = new Vector3(-Math.cos(theta), 0, Math.sin(theta));
-    expect(axis.dot(normal)).toBeCloseTo(Math.cos(TANK_NOZZLE_LEAN));
-    expect(axis.dot(away)).toBeCloseTo(Math.sin(TANK_NOZZLE_LEAN));
-    expect(TANK_NOZZLE_LEAN).toBeGreaterThan(0);
-    expect(TANK_NOZZLE_LEAN).toBeLessThan(Math.PI / 4);
-  });
-
-  it('every ring of the stub (tube + end flange) is perpendicular to the axis', () => {
-    const geometry = nozzleStubGeometry({ length: pose.length, radius: nozzleR });
-    const m = new Matrix4().compose(start, new Quaternion(...pose.quaternion), new Vector3(1, 1, 1));
-    expectRingsPerpendicular(geometry, m, new Vector3(0, 1, 0), axis);
-    geometry.dispose();
-  });
-
-  it('starts buried in the faceted shell (no open end shows) and sticks out the visible length', () => {
-    const apothem = tankR * Math.cos(Math.PI / DEFAULT_TANK_PARAMS.radialSegments);
-    // The tilted start disc reaches nozzleR * sin(lean) further out than its centre.
-    expect(Math.hypot(start.x, start.z) + nozzleR * Math.sin(TANK_NOZZLE_LEAN)).toBeLessThan(apothem);
-    expect(start.y).toBeCloseTo(y0 + 0.4);
-    // `length` = buried part (to the circle of radius R) + the visible 0.3.
-    const exit = start.clone().addScaledVector(axis, pose.length - 0.3);
-    expect(Math.hypot(exit.x, exit.z)).toBeCloseTo(tankR, 6);
-    expect(Math.hypot(end.x, end.z)).toBeGreaterThan(tankR + 0.2);
-  });
-
-  it('sits on the kept wall, clear of the window opening', () => {
-    const w = tankWindow(p.windowDeg, p.windowYawDeg);
-    const th = Math.atan2(start.x, start.z);
-    const d = (a: number) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
-    expect(Math.min(d(th - w.windowStart), d(th - (w.windowStart + w.windowRad)))).toBeGreaterThan(0.3);
-  });
-});
 
 describe('flange.ts primitives', () => {
   it('flangeRingGeometry is a ring of the given size centred at y on the +Y axis', () => {

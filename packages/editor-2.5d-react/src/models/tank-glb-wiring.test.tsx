@@ -16,6 +16,13 @@ import { HolodeckStyleProvider } from '../../assets/process/style-context';
 import { HOLODECK_STYLE, LIQUID_FINISH, type HolodeckStyle } from '../../assets/process/style';
 import type { TankParams } from '../../assets/process/tank-params';
 
+// Tank turns its cutaway to face the camera in a useFrame (cutaway-facing.ts, holodeck#387). These tests
+// render the element tree with react-dom/server, outside any R3F Canvas, where useFrame throws.
+vi.mock('@react-three/fiber', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@react-three/fiber')>()),
+  useFrame: () => {},
+}));
+
 let quiet: { mockRestore: () => void };
 beforeAll(() => {
   quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
