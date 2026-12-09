@@ -284,20 +284,33 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
         const dragged = 10 * 0.008; // ORBIT_RAD_PER_PX
         // The turn lasts 0.45 s of wall time; on a loaded CI sandbox the Playwright round trips can
         // outlast it (boat CI, 2026-12-08: the drag started after the turn had landed, so "not the
-        // destination" could not hold). Precondition, not a sleep: the drag must start while the turn
-        // is still in flight (render state not 'ready'); if it had already landed, reset and retry.
+        // destination" could not hold). Precondition, not a sleep: the drag must start < 250 ms after E
+        // (the turn is a linear 450 ms); if it started later, reset and retry.
         let midTurn = false;
         let yawBefore = 0;
         for (let attempt = 0; attempt < 8 && !midTurn; attempt++) {
           yawBefore = await orbitYaw(page);
+          // Page-side clock: E keydown to pointerdown, in the page's own time (the render state is not a
+          // reliable "still turning" signal: it also reads busy for frames after the turn lands; boat CI
+          // 2026-12-08 passed that check and still got the landed orbit).
+          await page.evaluate(() => {
+            const w = window as unknown as { __kd?: number; __pd?: number };
+            w.__kd = undefined;
+            w.__pd = undefined;
+            window.addEventListener('keydown', () => (w.__kd ??= performance.now()), { capture: true, once: true });
+            window.addEventListener('pointerdown', () => (w.__pd ??= performance.now()), { capture: true, once: true });
+          });
           await page.keyboard.press('KeyE');
           await animationFrames(page, 1);
           await page.mouse.move(cx, cy);
           await page.mouse.down();
-          midTurn = (await page.locator('[data-view-mode]').first().getAttribute('data-render-state')) !== 'ready';
           await page.mouse.move(cx + 5, cy);
           await page.mouse.move(cx + 10, cy);
           await page.mouse.up();
+          midTurn = await page.evaluate(() => {
+            const w = window as unknown as { __kd?: number; __pd?: number };
+            return w.__kd !== undefined && w.__pd !== undefined && w.__pd - w.__kd < 250; // linear 450 ms turn: at 250 ms it is ~0.7 rad short of landing (the assertion needs > 0.15)
+          });
           await settle(page);
           if (!midTurn) {
             await page.getByRole('button', { name: 'reset view' }).click();
