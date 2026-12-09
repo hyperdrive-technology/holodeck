@@ -13,7 +13,7 @@ import {
   spherePhiFromCylinderTheta,
   cylinderMeridianSegments,
   cylinderMeridianSegmentsAt,
-  visibleBackThetas,
+  backWallVerticalThetas,
   bowlProfile,
   backWallRadius,
   cylinderArcSegments,
@@ -426,7 +426,7 @@ export function Tank({
                 <>
                   <LineBag
                     color={p.edgeColor}
-                    positions={cylinderMeridianSegmentsAt(backR, -bodyH / 2 + BACK_FLOOR_LIFT, bodyH / 2, visibleBackThetas(domeThetas, keepStart, keepLen))}
+                    positions={cylinderMeridianSegmentsAt(backR, -bodyH / 2 + BACK_FLOOR_LIFT, bodyH / 2, backWallVerticalThetas(segs, keepStart, keepLen))}
                   />
                   <LineBag
                     color={p.edgeColor}

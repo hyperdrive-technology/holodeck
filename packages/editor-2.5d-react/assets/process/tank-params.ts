@@ -986,24 +986,6 @@ function pushCylinderMeridian(pts: number[], radius: number, y0: number, y1: num
 }
 
 /**
- * Angles of the verticals on the back wall as seen through the front window:
- * one per facet (`2π / segs`), centred on the middle of the kept arc (which is
- * directly opposite the window) and spanning the window's own width. The
- * every-Nth meridians of `cylinderThetasKept` are tuned for the outer cage and
- * can all miss this arc (at step 2 none fell inside the window).
- */
-export function backWallThetas(segs: number, keepStart: number, keepLen: number): number[] {
-  const n = Math.max(3, Math.round(segs));
-  const step = (Math.PI * 2) / n;
-  if (keepLen <= 1e-6) return [];
-  const mid = keepStart + keepLen / 2;
-  // Never wider than the wall that is left: a wide cutout leaves a narrow back wall.
-  const half = Math.min((Math.PI * 2 - keepLen) / 2, keepLen / 2);
-  const reach = Math.floor((half + 1e-6) / step);
-  return Array.from({ length: 2 * reach + 1 }, (_, i) => mid + (i - reach) * step);
-}
-
-/**
  * The subset of `thetas` (the dome's meridian angles) that is visible on the
  * back wall through the window: within the window's half-width of the point
  * opposite it, and never past the wall that is left. Sharing the dome's angles
@@ -1016,6 +998,20 @@ export function visibleBackThetas(thetas: readonly number[], keepStart: number, 
   const half = Math.min((Math.PI * 2 - keepLen) / 2, keepLen / 2);
   const off = (t: number) => Math.abs(wrapTau(t - mid + Math.PI) - Math.PI);
   return thetas.filter((t) => off(t) <= half + 1e-6).sort((a, b) => wrapTau(a - mid + Math.PI) - wrapTau(b - mid + Math.PI));
+}
+
+/**
+ * The back-wall verticals: the dome's meridian angles (every 2nd facet) that the window shows, so the
+ * dome, the back wall and the liquid bowl are one set of lines. With few segments no dome meridian may
+ * fall inside the window (5 segments at the default 90° window); the back wall then uses every facet
+ * angle it shows instead, so it never reads blank (the tuner allows 4-32 segments).
+ */
+export function backWallVerticalThetas(segs: number, keepStart: number, keepLen: number): number[] {
+  const dome = visibleBackThetas(cylinderThetasKept(segs, keepStart, keepLen, 2), keepStart, keepLen);
+  if (dome.length > 0) return dome;
+  // Every facet angle (everyNthMeridian clamps its step to >= 2, so it can't give these).
+  const n = Math.max(3, Math.round(segs));
+  return visibleBackThetas(Array.from({ length: n }, (_, i) => (Math.PI * 2 * i) / n), keepStart, keepLen);
 }
 
 /** The bowl part of a flask profile (pole up to `topY`), for meridians that converge on the pole. */

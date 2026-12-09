@@ -16,8 +16,8 @@ import {
   spherePhiFromCylinderTheta,
   tankLayout,
   tankWindow,
-  backWallThetas,
   visibleBackThetas,
+  backWallVerticalThetas,
   bowlProfile,
   flaskLathePoints,
   backWallRadius,
@@ -71,29 +71,43 @@ describe('cutout: outline geometry never enters the window arc', () => {
 
 describe('back-wall verticals seen through the window', () => {
   const segs = DEFAULT_TANK_PARAMS.radialSegments;
-  const thetas = backWallThetas(segs, win.keepStart, win.keepLen);
+  // The verticals are the dome's own meridian angles that the window shows (visibleBackThetas), so
+  // dome, back wall and liquid bowl share one set of lines (Des, 2026-11-18).
+  const backAt = (n: number, w: { keepStart: number; keepLen: number }) => backWallVerticalThetas(n, w.keepStart, w.keepLen);
+  const thetas = backAt(segs, win);
   const wrap = (t: number) => ((t % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const opposite = (TANK_WINDOW_YAW * Math.PI) / 180 + Math.PI;
+  const offOpposite = (th: number) => Math.abs(wrap(th - opposite + Math.PI) - Math.PI);
 
-  it('are centred directly opposite the window and one facet apart', () => {
-    const opposite = wrap((TANK_WINDOW_YAW * Math.PI) / 180 + Math.PI);
-    expect(thetas.length % 2).toBe(1);
-    expect(wrap(thetas[(thetas.length - 1) / 2]!)).toBeCloseTo(opposite);
-    for (let i = 1; i < thetas.length; i++) expect(thetas[i]! - thetas[i - 1]!).toBeCloseTo((Math.PI * 2) / segs);
+  it('are the dome meridians the window shows (default: 2 at 15 segments), in order across the back', () => {
+    const dome = cylinderThetasKept(segs, win.keepStart, win.keepLen, 2);
+    expect(thetas.length).toBe(2);
+    for (const th of thetas) expect(dome).toContain(th);
+    const signed = (th: number) => wrap(th - opposite + Math.PI) - Math.PI;
+    for (let i = 1; i < thetas.length; i++) expect(signed(thetas[i]!)).toBeGreaterThan(signed(thetas[i - 1]!));
   });
 
   it('stay inside the kept wall and within the window width, so each is visible through the opening', () => {
-    expect(thetas.length).toBeGreaterThanOrEqual(3);
     for (const th of thetas) {
       expect(angleOnArc(th, win.keepStart, win.keepLen)).toBe(true);
-      const opposite = (TANK_WINDOW_YAW * Math.PI) / 180 + Math.PI;
-      expect(Math.abs(wrap(th - opposite + Math.PI) - Math.PI)).toBeLessThanOrEqual(win.windowRad / 2 + 1e-6);
+      expect(offOpposite(th)).toBeLessThanOrEqual(win.windowRad / 2 + 1e-6);
+    }
+  });
+
+  it('at least one shows through the default window at every segment count the tuner allows (4-32)', () => {
+    // At 5 segments no dome meridian falls inside the window; the facet-angle fallback keeps the back
+    // wall from reading blank (caught when these tests moved off the old one-per-facet angles).
+    for (let n = 4; n <= 32; n++) {
+      const ths = backAt(n, win);
+      expect(ths.length, `${n} segments`).toBeGreaterThanOrEqual(1);
+      for (const th of ths) expect(offOpposite(th), `${n} segments`).toBeLessThanOrEqual(win.windowRad / 2 + 1e-6);
     }
   });
 
   it('stay on the wall that is left when the cutout is wide, and vanish with it', () => {
     for (const deg of [91, 150, 210, 270, 330, 359, 360]) {
       const w = tankWindow(deg, TANK_WINDOW_YAW);
-      const ths = backWallThetas(segs, w.keepStart, w.keepLen);
+      const ths = backAt(segs, w);
       if (deg === 360) expect(ths).toEqual([]);
       for (const th of ths) expect(angleOnArc(th, w.keepStart, w.keepLen), `${deg} deg cutout`).toBe(true);
     }
@@ -106,7 +120,7 @@ describe('back-wall verticals seen through the window', () => {
       // Distance from the axis to the liner's flat face along any direction is >= its apothem.
       expect(r).toBeLessThan(liner * Math.cos(Math.PI / n));
       expect(r).toBeGreaterThan(liner * Math.cos(Math.PI / n) * 0.95);
-      for (const th of backWallThetas(n, win.keepStart, win.keepLen)) {
+      for (const th of backAt(n, win)) {
         // Polygon radius in direction th (vertices at multiples of 2π/n).
         const local = ((th % ((Math.PI * 2) / n)) + (Math.PI * 2) / n) % ((Math.PI * 2) / n) - Math.PI / n;
         const faceR = (liner * Math.cos(Math.PI / n)) / Math.cos(local);
