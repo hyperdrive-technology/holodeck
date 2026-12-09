@@ -1011,7 +1011,12 @@ export function backWallVerticalThetas(segs: number, keepStart: number, keepLen:
   if (dome.length > 0) return dome;
   // Every facet angle (everyNthMeridian clamps its step to >= 2, so it can't give these).
   const n = Math.max(3, Math.round(segs));
-  return visibleBackThetas(Array.from({ length: n }, (_, i) => (Math.PI * 2 * i) / n), keepStart, keepLen);
+  const facets = visibleBackThetas(Array.from({ length: n }, (_, i) => (Math.PI * 2 * i) / n), keepStart, keepLen);
+  if (facets.length > 0) return facets;
+  // A narrow window can fall between two facet angles too (15 segments, 20° window, yaw 0: GPT review
+  // on #332). Then one line straight opposite the window, as the old one-per-facet layout always drew.
+  // A fully cut-away wall (keepLen 0) still has none.
+  return keepLen > 1e-6 ? [keepStart + keepLen / 2] : [];
 }
 
 /** The bowl part of a flask profile (pole up to `topY`), for meridians that converge on the pole. */

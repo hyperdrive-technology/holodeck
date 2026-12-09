@@ -104,6 +104,23 @@ describe('back-wall verticals seen through the window', () => {
     }
   });
 
+  it('at least one shows for every window width and yaw the tuner allows, not only the default window', () => {
+    // 15 segments, 20 deg window, yaw 0 fell between the dome and the facet angles and drew no line
+    // (GPT review on #332): the back wall must never read blank while any of it is left.
+    for (let n = 4; n <= 32; n++) {
+      for (const deg of [5, 10, 20, 30, 45, 60, 90, 120, 180, 270, 359]) {
+        for (const yaw of [-135, -45, 0, 17, 45, 90, 180]) {
+          const w = tankWindow(deg, yaw);
+          const ths = backAt(n, w);
+          const label = `${n} segments, ${deg} deg window, yaw ${yaw}`;
+          expect(ths.length, label).toBeGreaterThanOrEqual(1);
+          for (const th of ths) expect(angleOnArc(th, w.keepStart, w.keepLen), label).toBe(true);
+        }
+      }
+    }
+    expect(backAt(15, tankWindow(20, 0)).length).toBeGreaterThanOrEqual(1);
+  });
+
   it('stay on the wall that is left when the cutout is wide, and vanish with it', () => {
     for (const deg of [91, 150, 210, 270, 330, 359, 360]) {
       const w = tankWindow(deg, TANK_WINDOW_YAW);
