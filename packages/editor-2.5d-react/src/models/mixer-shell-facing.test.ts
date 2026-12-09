@@ -62,7 +62,7 @@ describe('mixer.glb shell nodes (cutaway facing)', () => {
     const root = new Group();
     for (const authored of ['shell.lower', 'inlet.flange']) {
       const o = new Object3D();
-      o.name = authored.replaceAll('.', '');
+      o.name = authored.split('.').join('');
       o.userData.name = authored;
       root.add(o);
     }
