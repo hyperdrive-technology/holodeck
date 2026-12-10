@@ -169,10 +169,11 @@ describe('scene document', () => {
     expect(TANK_WINDOW_YAW).toBe(45);
     expect(DEFAULT_TANK_PARAMS.windowDeg).toBe(TANK_WINDOW_DEG);
     expect(DEFAULT_TANK_PARAMS.windowYawDeg).toBe(TANK_WINDOW_YAW);
-    expect(MIXER_WINDOW_DEG).toBe(70);
-    expect(MIXER_WINDOW_DEG).toBeLessThan(TANK_WINDOW_DEG);
-    expect(MIXER_WINDOW_YAW).toBe(40);
-    expect(MIXER_WINDOW_YAW).toBeLessThan(TANK_WINDOW_YAW);
+    // The mixer is mixer.glb since holodeck#228: its window is the GLB's (100° at yaw 45), wider than a tank's.
+    expect(MIXER_WINDOW_DEG).toBe(100);
+    expect(MIXER_WINDOW_DEG).toBeGreaterThan(TANK_WINDOW_DEG);
+    expect(MIXER_WINDOW_YAW).toBe(45);
+    expect(MIXER_WINDOW_YAW).toBe(TANK_WINDOW_YAW);
     expect(MIXER_SHOULDER_RATIO).toBeCloseTo(0.18);
     expect(MIXER_SHOULDER_TOP).toBeCloseTo(0.82);
     expect(bottleShoulderEase(0)).toBeCloseTo(0);
@@ -351,7 +352,7 @@ describe('scene document', () => {
     expect(STEAM_NUT_R).toBeCloseTo(0.40);
     expect(STEAM_NUT_LEN).toBeCloseTo(0.50);
     expect(STEAM_NUT_ROT[0]).toBeCloseTo(Math.PI / 6);
-    expect(STEAM_NUT_ROT[1]).toBeCloseTo(Math.PI / 12);
+    expect(STEAM_NUT_ROT[1]).toBe(0); // coaxial with its +X run (the pi/12 yaw tilted it 15°; flange-orientation.test.ts)
     expect(STEAM_NUT_ROT[2]).toBeCloseTo(-Math.PI / 2);
     expect(STEAM_NUT_ROT_ORDER).toBe('XYZ');
     expect(STEAM_NUT_BORE_SIDES).toBe(16);

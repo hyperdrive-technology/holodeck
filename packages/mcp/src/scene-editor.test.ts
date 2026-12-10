@@ -36,6 +36,16 @@ describe('SceneEditor', () => {
     }
   });
 
+  // #228 review: a built-in tank sizes its ports from its radius (portsOf); portCell must use them.
+  it('portCell follows a radius-sized tank, matching the editor port snap', async () => {
+    const ed = await editor([{ id: 't', object: 'tank', x: 4, y: 4, params: { radius: 2 } }]);
+    for (const port of ['east', 'west']) {
+      const cell = ed.portCell({ id: 't', port });
+      expect(Math.abs(cell.x - 4), port).toBe(2);
+      expect(resolveRouteEnd(ed.scene, ed.registry, cell), port).toMatchObject({ partId: 't', port, cell });
+    }
+  });
+
   it('a value the reducer rejects aborts the call with its notice', async () => {
     const ed = await editor([{ id: 't', object: 'tank', x: 0, y: 0 }]);
     const error = refused(() => ed.setParams('t', { level: 7 }));

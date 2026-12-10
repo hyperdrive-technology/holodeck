@@ -18,7 +18,9 @@
  * which are what the contract is written in.
  */
 
-import { FINISH_NAMES, finishForMaterialName } from '@holodeck/editor-2.5d-react';
+// Material finishes, not just the shell FINISH_NAMES: GLB liquid is `hd.liquid` (the `liquid` finish
+// token, mixer.glb), which the style layer applies by name like the others (holodeck#228).
+import { MATERIAL_FINISH_NAMES, materialFinishForName } from '@holodeck/editor-2.5d-react';
 import { DEFAULT_PART_TRIANGLES, MAX_PART_GLB_BYTES } from './limits';
 
 const MAGIC = 0x46546c67; // 'glTF'
@@ -233,10 +235,10 @@ function checkPart(bytes: Uint8Array, gltf: GltfJson, options: ValidateOptions):
   const materials = objectsOf<NonNullable<GltfJson['materials']>[number]>(gltf.materials, 'materials', problems);
 
   // Materials: by name only, hd.* finishes.
-  const allowed = FINISH_NAMES.map((f) => `hd.${f}`).join(', ');
+  const allowed = MATERIAL_FINISH_NAMES.map((f) => `hd.${f}`).join(', ');
   if (materials.length === 0) problems.push(`no materials: every mesh needs an hd.* material (${allowed})`);
   materials.forEach((m, i) => {
-    if (finishForMaterialName(m.name) === null) problems.push(`material ${i} ${JSON.stringify(m.name ?? '')} is not an hd.* finish (${allowed}); the style layer matches materials by name only`);
+    if (materialFinishForName(m.name) === null) problems.push(`material ${i} ${JSON.stringify(m.name ?? '')} is not an hd.* finish (${allowed}); the style layer matches materials by name only`);
     if (m.doubleSided) warnings.push(`material ${JSON.stringify(m.name ?? i)} is double-sided: set use_backface_culling=True in Blender (hd.material() does)`);
   });
 

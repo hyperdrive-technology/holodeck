@@ -24,7 +24,7 @@
 
 import { pipeWorldY } from '../../assets/process/pipe-math';
 import { gridToWorld } from '../iso/grid';
-import { resolveParams } from './params';
+import { placementPorts, resolveParams } from './params';
 import { partOriginY } from './part-pose';
 import { partScale } from './part-scale';
 import type { IsoPartDefinition, IsoPartPort } from './types';
@@ -230,7 +230,7 @@ export function nozzleOfGridPort(
  * in the registry; the result is shared, so never mutate it.
  */
 export function partNozzles(
-  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'origin' | 'scale'>,
+  def: Pick<IsoPartDefinition, 'nozzles' | 'nozzlesOf' | 'ports' | 'portsOf' | 'origin' | 'scale'>,
   placement?: IsoPlacement,
 ): IsoNozzles {
   let computed: IsoNozzles | undefined;
@@ -261,7 +261,10 @@ function layerNozzles(
   const s = partScale(def);
   const statics = def.nozzles ? Object.entries(def.nozzles).filter(([id]) => !hasOwn(computed, id)) : [];
   const declared = (id: string) => hasOwn(computed, id) || hasOwn(def.nozzles, id);
-  const ports = Object.entries(def.ports ?? {}).filter(([id]) => !declared(id));
+  // The placement's own ports when the part sizes them per placement (`portsOf`: a built-in tank's radius /
+  // preset), so nozzles sit where routing attaches (holodeck#228 review).
+  const portMap = placement ? placementPorts(def, placement) : def.ports;
+  const ports = Object.entries(portMap ?? {}).filter(([id]) => !declared(id));
   // Fast path: one layer only, return it as is (callers may compare by identity).
   if (ports.length === 0 && statics.length === 0) return computed ?? {};
   if (ports.length === 0 && !computed && def.nozzles) return def.nozzles;

@@ -144,6 +144,16 @@ export type TankParams = {
   support: TankSupport;
   /** Draw the agitator (drive hat on the top, shaft + 3-blade impeller in the window). */
   agitator: boolean;
+  /**
+   * Draw the whole vessel as the Blender mixer (mixer.glb, `AgitatedVessel`)
+   * instead of the parametric body. A preset-level choice (the Mixer part and
+   * the mash tun preset), NOT implied by `agitator`: core exposes `agitator`
+   * on every brewery vessel, and a fermenter with an agitator must keep its
+   * cone, legs and window (review of #228). Optional so a complete TankParams
+   * written against an earlier release still compiles; `mergeTankParams`
+   * always fills it in (`ResolvedTankParams`).
+   */
+  mixerModel?: boolean;
   /** Side nozzle on the kept arc. */
   nozzle: TankNozzle;
   /** Cone lid height (world units) for `top: 'cone'`. */
@@ -164,7 +174,10 @@ export type TankParams = {
   legCount: number;
 };
 
-export const DEFAULT_TANK_PARAMS: TankParams = {
+/** `TankParams` with the optional fields filled in (what `mergeTankParams` / `DEFAULT_TANK_PARAMS` return). */
+export type ResolvedTankParams = TankParams & { mixerModel: boolean };
+
+export const DEFAULT_TANK_PARAMS: ResolvedTankParams = {
   height: 3.05,
   radius: 1,
   fill: 0.21,
@@ -218,6 +231,7 @@ export const DEFAULT_TANK_PARAMS: TankParams = {
   bottom: 'flat',
   support: 'none',
   agitator: false,
+  mixerModel: false,
   nozzle: 'none',
   coneTopHeight: 0.3,
   coneTopRatio: 0.3,
@@ -405,8 +419,31 @@ export function segmentsInsideWindow(positions: Float32Array, windowStart: numbe
   return n;
 }
 
-export function mergeTankParams(partial?: Partial<TankParams>): TankParams {
-  return { ...DEFAULT_TANK_PARAMS, ...partial };
+/**
+ * The keys of a full `params` object that differ from `base` (default: the
+ * Tank defaults). The TankTuner hands parts only these: its state is a FULL
+ * TankParams, and passing all of it overrode every preset with the defaults --
+ * an open tuner pulled the Mixer / mash tun out of mixer.glb (window 91 vs the
+ * GLB's 100, holodeck#235) and replaced every preset's closures.
+ */
+export function changedTankParams(params: Partial<TankParams>, base: TankParams = DEFAULT_TANK_PARAMS): Partial<TankParams> {
+  const out: Record<string, unknown> = {};
+  const b = base as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(params)) {
+    const d = b[k];
+    const same = typeof v === 'number' && typeof d === 'number' ? Math.abs(v - d) < 1e-9 : v === d;
+    if (!same && v !== undefined) out[k] = v;
+  }
+  return out as Partial<TankParams>;
+}
+
+export function mergeTankParams(partial?: Partial<TankParams>): ResolvedTankParams {
+  // `undefined` in `partial` (an optional field left unset) must not erase a default.
+  const out = { ...DEFAULT_TANK_PARAMS } as ResolvedTankParams;
+  if (partial) {
+    for (const [k, v] of Object.entries(partial)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
 }
 
 /**
@@ -586,11 +623,11 @@ export const MIXER_AGITATOR_COLOR = '#666666';
 
 /** Mixer keep-arc must show a right-hand bottle wall. Tank window 91° ate
  *  the +X silhouette so s-mixer read as a cutaway cylinder vs r-mixer's bottle. */
-export const MIXER_WINDOW_DEG = 70;
+export const MIXER_WINDOW_DEG = 100; // = MIXER_GLB.windowDeg: agitated vessels are mixer.glb since 2026-10-30 (was 70 procedural)
 
 /** Inherited 45 opened the cut a tad toward +X vs r-mixer keep-arc on the
  *  right-hand bottle wall. Tanks stay TANK_WINDOW_YAW 45. */
-export const MIXER_WINDOW_YAW = 40;
+export const MIXER_WINDOW_YAW = 45; // = MIXER_GLB.windowYawDeg (was 40 procedural); routing clips pipes on this cutout
 
 /** Mixer body tapers into the dome. A silo (ratio 0) read as cylinder+hemisphere
  *  vs r-mixer's bottle shoulders. */

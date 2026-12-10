@@ -94,6 +94,22 @@ describe('fitView', () => {
   });
 });
 
+/** holodeck#238: fit-to-scene must frame a tank at the size its radius draws it (footprintOf). */
+describe('sceneWorldBox follows footprintOf', () => {
+  it('a radius-3 tank (6x6) widens the box beyond the static 2x2 footprint', async () => {
+    const { createIsoRegistryWithBuiltins } = await import('../registry/default');
+    const reg = createIsoRegistryWithBuiltins();
+    const getPart = (id: string) => reg.get<import('../registry/types').IsoPartDefinition>('holodeck.iso.part', id);
+    const box = (params: Record<string, unknown>) =>
+      sceneWorldBox({ objects: [{ id: 't', object: 'tank', x: 0, y: 0, params }] }, getPart);
+    const small = box({});
+    const big = box({ radius: 3 });
+    expect(big.max[0] - big.min[0]).toBeCloseTo(6);
+    expect(big.max[2] - big.min[2]).toBeCloseTo(6);
+    expect(small.max[0] - small.min[0]).toBeCloseTo(2);
+  });
+});
+
 describe('sceneWorldBox: parts sized by a height param', () => {
   it('frames the param height and the top resize handle, not the default part height', () => {
     const column = part({ w: 2, h: 2 }, {

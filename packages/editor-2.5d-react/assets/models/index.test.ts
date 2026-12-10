@@ -11,7 +11,7 @@ describe('built-in model urls', () => {
   it('maps exactly the GLBs in this directory (the map is explicit; keep it in sync)', () => {
     expect(Object.keys(BUILTIN_MODEL_URLS).sort()).toEqual(onDisk);
     // The shipped parts must stay; new ones may be added (by hand or by the MCP part_install tool).
-    expect(onDisk).toEqual(expect.arrayContaining(['brite-tank', 'fermenter', 'heat-exchanger', 'kettle', 'mash-tun', 'pump', 'valve']));
+    expect(onDisk).toEqual(expect.arrayContaining(['brite-tank', 'fermenter', 'heat-exchanger', 'kettle', 'mash-tun', 'mixer', 'pump', 'valve']));
   });
   it('each url ends in its own basename', () => {
     for (const name of onDisk) expect(modelUrl(name)).toMatch(new RegExp(`${name}\\.glb$`));

@@ -5,6 +5,9 @@ import { BackSide, BufferAttribute, BufferGeometry, Vector2, type Group, type Ve
 import { createCameraFacingInput, cutawayLocalTurn, cutawayWorldTurn, parentWallYaw, readCameraFacing } from './cutaway-facing';
 import { ShadedMesh, WhiteFill } from './Shell';
 import { useHolodeckStyle } from './style-context';
+import { liquidFinish, type HolodeckStyle } from './style';
+import { AgitatedVessel } from './AgitatedVessel';
+import { mixerGlbProps, usesMixerModel } from './agitated-vessel';
 import { TankAgitator } from './TankAgitator';
 import {
   mergeTankParams,
@@ -119,6 +122,23 @@ function useCutawayFacing() {
   return ref;
 }
 
+/**
+ * The theme's share of a Tank's params: edge / liquid colours and the vessel
+ * shade. Explicit params (presets, tuner) are spread over it. Not the liquid
+ * opacity: a code-built tank's liquid writes depth (TANK_LIQUID_OPACITY), while
+ * the theme's `finishes.liquid` token is for GLB liquid with depth writes off
+ * (mixer.glb), a different render mode (holodeck#228 merge, 2026-12-09).
+ */
+export function tankParamsFromStyle(style: HolodeckStyle): Partial<TankParams> {
+  return {
+    edgeColor: style.colors.edge,
+    fillColor: style.colors.liquid,
+    shadeMin: style.finishes.vessel.shadeMin,
+    shadeMax: style.finishes.vessel.shadeMax,
+    hubWhite: style.finishes.vessel.hubWhite,
+  };
+}
+
 export function Tank({
   position,
   fill,
@@ -141,18 +161,17 @@ export function Tank({
 }) {
   const style = useHolodeckStyle();
   // Theme tokens are the base; explicit params (tuner sliders, presets) win.
-  const p = mergeTankParams({
-    edgeColor: style.colors.edge,
-    fillColor: style.colors.liquid,
-    shadeMin: style.finishes.vessel.shadeMin,
-    shadeMax: style.finishes.vessel.shadeMax,
-    hubWhite: style.finishes.vessel.hubWhite,
-    ...params,
-  });
+  const p = mergeTankParams({ ...tankParamsFromStyle(style), ...params });
   const top = cap ?? p.top;
   const tankH = height ?? p.height;
   const tankR = radius ?? p.radius;
-  const level = Math.min(1, Math.max(0.02, fill ?? p.fill));
+  // fill <= 0 (or not a number) is an EMPTY vessel: no liquid, no waterline, no bowl lines (holodeck#228:
+  // the 2% floor used to apply to 0 too, so an empty whirlpool showed a small floating disc). Any positive
+  // fill keeps that floor so a nearly empty vessel still shows a film.
+  const requested = fill ?? p.fill;
+  const empty = !(requested > 0);
+  const level = Math.min(1, Math.max(0.02, empty ? 0 : requested));
+  const showLiquid = p.showLiquid && !empty;
   const color = alarm ? style.colors.alarm : (fillColor ?? p.fillColor);
   const liquidTones = liquidShades(color);
   const inner = tankR * p.innerRatio;
@@ -295,6 +314,22 @@ export function Tank({
     nozzleY,
     tankR * Math.cos(nozzleTheta) + nozzleTangent[2] * (nozzleLen / 2 - nozzleR),
   ];
+  if (usesMixerModel({ ...p, top })) {
+    // A `mixerModel` vessel (the Mixer part, the mash tun preset) is the Blender mixer (AgitatedVessel /
+    // mixer.glb, holodeck#227/#228). `agitator` alone keeps the vessel's own body plus the procedural
+    // TankAgitator below. Floor = the layout floor (mixer.glb has no stand). After every hook above, so the
+    // hook order never changes between the two branches.
+    // GLB liquid is drawn with the theme's `liquid` finish (depth writes off), so its opacity is the theme's
+    // unless the caller set one (holodeck#239); a code-built tank keeps TANK_LIQUID_OPACITY (see tankParamsFromStyle).
+    const glbParams = { ...p, liquidOpacity: params?.liquidOpacity ?? liquidFinish(style).opacity };
+    return (
+      <group position={position}>
+        <AgitatedVessel
+          {...mixerGlbProps(glbParams, params ?? {}, { tankR, tankH, floorY: layout.floorY, level, empty, color })}
+        />
+      </group>
+    );
+  }
   return (
     <group position={position}>
       <group key={meshKey}>
@@ -504,7 +539,7 @@ export function Tank({
               positions={cylinderMeridianSegments(inner, ullageCage.y0, ullageCage.y1, keepStart, keepLen, segs, false, FLASK_MERIDIAN_STEP)}
             />
           ) : null}
-          {p.showLiquid && lathePts.length > 2 && liquidBase ? <LineBag color={p.edgeColor} positions={liquidBase} /> : null}
+          {showLiquid && lathePts.length > 2 && liquidBase ? <LineBag color={p.edgeColor} positions={liquidBase} /> : null}
         </group>
         {top === 'flat' ? (
           <TankFlatLid tankR={tankR} bodyTop={bodyTop} segs={segs} fillSegs={fillSegs} params={p} />
@@ -563,7 +598,7 @@ export function Tank({
           </group>
         ) : null}
         {/* One lathe — bowl+cylinder rims were an equator ring vs r-holdbody. */}
-        {p.showLiquid && lathePts.length > 2 ? (
+        {showLiquid && lathePts.length > 2 ? (
           <>
             {/* Round 3: side/bowl lathe (darker) + separate waterline disc (lighter). Was one lathe with the
                 disc as its last profile segment, so a 17% fill was one flat colour. The profile ends

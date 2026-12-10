@@ -45,6 +45,8 @@ describe('validatePartGlb', () => {
 
   it('materials: only hd.* finishes (suffixes like .001 are fine), at least one, every primitive has one', () => {
     expect(problemsOf((j) => (j.materials = [{ name: 'hd.white.001' }]))).toEqual([]);
+    // GLB liquid (mixer.glb's anim.liquid) is a material finish too (holodeck#228).
+    expect(problemsOf((j) => (j.materials = [{ name: 'hd.liquid' }]))).toEqual([]);
     expect(problemsOf((j) => (j.materials = [{ name: 'steel' }]))).toEqual([expect.stringMatching(/material 0 "steel" is not an hd\.\* finish/)]);
     expect(problemsOf((j) => (j.materials = [{ name: 'hd.chrome' }]))).toEqual([expect.stringMatching(/"hd\.chrome" is not an hd\.\* finish/)]);
     expect(problemsOf((j) => delete j.materials)).toEqual(expect.arrayContaining([expect.stringMatching(/^no materials/)]));
