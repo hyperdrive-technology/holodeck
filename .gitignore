@@ -142,3 +142,6 @@ vite.config.ts.timestamp-*
 # MCP playground bridge: url + agent token written by `pnpm playground` (apps/studio/bridge)
 .holodeck-mcp.json
 .holodeck-mcp.json.*.tmp
+
+# Local git worktrees (see hyperdrive AGENTS.md "Git worktrees")
+.worktrees/
