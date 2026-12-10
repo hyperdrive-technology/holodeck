@@ -5,14 +5,15 @@
  *   node --test "scripts/**\/*.test.mjs"
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { decide, INERT_PATHS, OWNED_PATHS, parseArgs, SHARED_PATHS } from './ci-scope.mjs';
+import { decide, INERT_PATHS, isEntryPoint, JOBS, OWNED_PATHS, parseArgs, SHARED_PATHS } from './ci-scope.mjs';
+import { envWithoutGitLocation, git as gitIn } from './lib/git-env.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'ci-scope.mjs');
 const FLOW = ['^packages/flow-runtime/'];
@@ -60,11 +61,11 @@ test('unowned root files fail closed: they run every job', () => {
 });
 
 test('docs, root Markdown, LICENSE and repo metadata are inert', () => {
-  const changed = ['docs/a/b.md', 'docs/img.png', 'README.md', 'TODO.md', 'LICENSE', '.github/CODEOWNERS', '.github/dependabot.yml', '.github/actionlint.yaml'];
+  const changed = ['docs/a/b.md', 'docs/img.png', 'README.md', 'TODO.md', 'LICENSE', '.github/CODEOWNERS', '.github/dependabot.yml', '.github/actionlint.yaml', '.githooks/pre-push', '.gitignore'];
   assert.equal(decide({ event: 'pull_request', changed, paths: FLOW }).run, false);
   // Markdown inside a package is that package's file, not inert-everywhere.
   assert.equal(decide({ event: 'pull_request', changed: ['packages/flow-runtime/README.md'], paths: FLOW }).run, true);
-  assert.equal(OWNED_PATHS.length + INERT_PATHS.length, 7);
+  assert.equal(OWNED_PATHS.length + INERT_PATHS.length, 9);
 });
 
 test('--no-shared also ignores unowned root files (Blender does not read them)', () => {
@@ -94,6 +95,14 @@ test('parseArgs collects repeated --paths and rejects unknown or valueless flags
   assert.throws(() => parseArgs(['--event']), /needs a value/);
 });
 
+test('parseArgs --job takes paths and --no-shared from JOBS', () => {
+  assert.deepEqual(parseArgs(['--job', 'viewer-3d-react']).paths, JOBS['viewer-3d-react'].paths);
+  assert.equal(parseArgs(['--job', 'viewer-3d-react']).shared, true);
+  assert.equal(parseArgs(['--event', 'pull_request', '--job', 'blender-drift']).shared, false);
+  assert.throws(() => parseArgs(['--job', 'nope']), /unknown job nope/);
+  assert.throws(() => parseArgs(['--job', 'studio', '--paths', 'x']), /exclusive/);
+});
+
 // --- CLI against a real git repo -------------------------------------------
 
 const roots = [];
@@ -102,7 +111,7 @@ after(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })));
 function repo() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ci-scope-test-')));
   roots.push(root);
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const git = (...args) => gitIn(root, ...args);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 't');
@@ -121,7 +130,7 @@ function repo() {
 function cli(root, args) {
   const out = join(root, '.gh-output');
   writeFileSync(out, '');
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out } });
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8', env: { ...envWithoutGitLocation(), GITHUB_OUTPUT: out } });
   return { ...r, output: readFileSync(out, 'utf8') };
 }
 
@@ -168,22 +177,25 @@ test('CLI: the small-packages all-or-none pattern selects on a coupled package',
   assert.equal(cli(root, ['--event', 'pull_request', '--base', base, '--paths', pattern]).output, 'run=true\n');
 });
 
-// --- The workflow's real scope patterns --------------------------------------
+// --- The real job scopes (JOBS) and the workflows that use them -------------
 
-/** `package:` → `scope:` from the ci.yml matrix include list (plain regex parse; no YAML dep). */
-function matrixScopes() {
-  const yml = readFileSync(join(dirname(SCRIPT), '../.github/workflows/ci.yml'), 'utf8');
-  const scopes = {};
-  for (const m of yml.matchAll(/- package: (\S+)\n\s+scope: '([^']+)'/g)) scopes[m[1]] = m[2];
-  return scopes;
-}
+const WORKFLOWS = join(dirname(SCRIPT), '../.github/workflows');
+const workflow = (name) => readFileSync(join(WORKFLOWS, name), 'utf8');
+const runs = (job, file) => decide({ event: 'pull_request', changed: [file], paths: JOBS[job].paths, shared: JOBS[job].shared !== false }).run;
 
-test('ci.yml matrix scopes cover every directory each leg reads', () => {
-  const scopes = matrixScopes();
-  assert.deepEqual(Object.keys(scopes).sort(), ['editor-2.5d-react', 'editor-2d-react', 'viewer-3d-react']);
-  const runs = (pkg, file) => decide({ event: 'pull_request', changed: [file], paths: [scopes[pkg]] }).run;
-  // Own package.
-  for (const pkg of Object.keys(scopes)) assert.equal(runs(pkg, `packages/${pkg}/src/a.ts`), true, pkg);
+test('every scope step in the workflows names a JOBS entry, and every entry is used once', () => {
+  const ci = workflow('ci.yml');
+  const drift = workflow('blender-drift.yml');
+  for (const [name, yml] of [['ci.yml', ci], ['blender-drift.yml', drift]]) assert.ok(!yml.includes('--paths'), `${name} passes inline --paths`);
+  // The matrix passes its package name as the job; the other jobs name theirs.
+  assert.ok(ci.includes("--job '${{ matrix.package }}'"));
+  const legs = [...ci.matchAll(/^\s+- package: (\S+)$/gm)].map((m) => m[1]);
+  const named = [...`${ci}\n${drift}`.matchAll(/--job ([\w.-]+)$/gm)].map((m) => m[1]);
+  assert.deepEqual([...legs, ...named].sort(), Object.keys(JOBS).sort());
+});
+
+test('package legs cover every directory each reads', () => {
+  for (const pkg of ['editor-2.5d-react', 'editor-2d-react', 'viewer-3d-react']) assert.equal(runs(pkg, `packages/${pkg}/src/a.ts`), true, pkg);
   // editor-2.5d-react cross-reads: models-contract (blender/parts) and logo/objects (library-cloud GLBs).
   assert.equal(runs('editor-2.5d-react', 'blender/parts/valve.py'), true);
   assert.equal(runs('editor-2.5d-react', 'packages/library-cloud/assets/models/billboard.glb'), true);
@@ -193,17 +205,35 @@ test('ci.yml matrix scopes cover every directory each leg reads', () => {
   assert.equal(runs('viewer-3d-react', 'blender/parts/valve.py'), false);
 });
 
-test('ci.yml studio job (studio + MCP server) runs for the studio, the MCP server and what they consume', () => {
-  const yml = readFileSync(join(dirname(SCRIPT), '../.github/workflows/ci.yml'), 'utf8');
-  const job = yml.slice(yml.indexOf('\n  studio:'));
-  const paths = [...job.slice(0, job.indexOf('Checkout holodeck-sdk')).matchAll(/--paths '([^']+)'/g)].map((m) => m[1]);
-  assert.ok(job.includes('scripts/ci-package.sh mcp'), 'the studio job runs the MCP package gate');
+test('small-packages runs all seven on a change to any of them, to editor-2.5d-react or to what library-process reads', () => {
+  const ci = workflow('ci.yml');
+  const packages = ci.match(/PACKAGES: (.+)/)[1].trim().split(/\s+/);
+  assert.deepEqual(packages.sort(), ['assets-aws', 'flow-runtime', 'library-cloud', 'library-process', 'physics', 'provider-aws', 'provider-http']);
+  for (const p of [...packages, 'editor-2.5d-react']) assert.equal(runs('small-packages', `packages/${p}/src/a.ts`), true, p);
+  // library-process tests read blender/parts/process (catalogue guard) and the catalog doc.
+  for (const file of [
+    'packages/library-process/assets/models/motor.glb',
+    'blender/parts/process/motor.py',
+    'blender/parts/process/_common.py',
+    'docs/assets/process-catalog.md',
+  ]) assert.equal(runs('small-packages', file), true, file);
+  assert.equal(runs('small-packages', 'packages/viewer-3d-react/src/a.ts'), false);
+  assert.equal(runs('small-packages', 'apps/studio/src/a.ts'), false);
+  assert.equal(runs('small-packages', 'blender/parts/cloud/server.py'), false);
+  assert.equal(runs('small-packages', 'docs/ROADMAP.md'), false);
+});
+
+test('studio job (studio + MCP server) runs for the studio, the MCP server and what they consume', () => {
+  const ci = workflow('ci.yml');
+  const job = ci.slice(ci.indexOf('\n  studio:'));
   // Once, after the studio build: scene_render and the bridge e2e need apps/studio/dist (holodeck#272).
-  const gate = 'run: scripts/ci-package.sh mcp';
+  const gate = 'scripts/ci-studio.sh --only mcp';
   assert.equal(job.split(gate).length - 1, 1, 'the studio job runs the MCP package gate exactly once');
-  const build = job.indexOf('working-directory: holodeck/apps/studio\n        run: pnpm build');
+  const build = job.indexOf('scripts/ci-studio.sh --only install,typecheck,test,build');
   assert.ok(build > 0 && build < job.indexOf(gate), 'the MCP package gate runs after the studio build');
-  const runs = (file) => decide({ event: 'pull_request', changed: [file], paths }).run;
+  // library-discrete + physics are built before the studio and the MCP server install them.
+  const discrete = job.indexOf('scripts/ci-studio.sh --only discrete');
+  assert.ok(job.indexOf('scripts/ci-studio.sh --only deps') < discrete && discrete < build, 'deps, then discrete, then the studio');
   for (const file of [
     'apps/studio/src/host/document-checks.ts',
     'packages/mcp/src/server.ts',
@@ -212,54 +242,63 @@ test('ci.yml studio job (studio + MCP server) runs for the studio, the MCP serve
     'packages/provider-aws/src/a.ts',
     'packages/library-cloud/src/a.ts',
     'packages/library-process/src/parts.json',
-  ]) assert.equal(runs(file), true, file);
-  assert.equal(runs('packages/flow-runtime/src/a.ts'), false);
-  assert.equal(runs('packages/mcp-extra/src/a.ts'), false);
+    'packages/physics/src/a.ts',
+    'packages/library-discrete/src/a.ts',
+  ]) assert.equal(runs('studio', file), true, file);
+  assert.equal(runs('studio', 'packages/flow-runtime/src/a.ts'), false);
+  assert.equal(runs('studio', 'packages/mcp-extra/src/a.ts'), false);
   // The MCP Blender tests read holodeck_bpy.py and the top-level part scripts (holodeck#287).
-  assert.equal(runs('blender/holodeck_bpy.py'), true);
-  assert.equal(runs('blender/parts/valve.py'), true);
-  assert.equal(runs('blender/parts/cloud/server.py'), false);
-  assert.equal(runs('blender/README.md'), false);
+  assert.equal(runs('studio', 'blender/holodeck_bpy.py'), true);
+  assert.equal(runs('studio', 'blender/parts/valve.py'), true);
+  assert.equal(runs('studio', 'blender/parts/cloud/server.py'), false);
+  assert.equal(runs('studio', 'blender/README.md'), false);
 });
 
-/** The `--paths` of one job's scope step (`name:` of the step), from the raw workflow text. */
-function scopePaths(file, job, step) {
-  const yml = readFileSync(join(dirname(SCRIPT), `../.github/workflows/${file}`), 'utf8');
-  const body = yml.slice(yml.indexOf(`\n  ${job}:`));
-  const from = body.indexOf(step);
-  const scope = body.slice(from, body.indexOf('\n      - ', from + 1));
-  return { scope, paths: [...scope.matchAll(/--paths ['"]([^'"]+)['"]/g)].map((m) => m[1]) };
-}
-
-test('ci.yml small-packages job runs library-process for everything its tests read', () => {
-  const { scope, paths } = scopePaths('ci.yml', 'small-packages', 'Does this change touch the small packages?');
-  const yml = readFileSync(join(dirname(SCRIPT), '../.github/workflows/ci.yml'), 'utf8');
-  const packages = /PACKAGES: ([^\n]+)/.exec(yml)[1].trim();
-  assert.ok(packages.split(' ').includes('library-process'), packages);
-  assert.ok(scope.includes('${PACKAGES// /|}'), 'the package pattern is built from PACKAGES');
-  // Expand the shell pattern the way the step does.
-  const expanded = paths.map((p) => p.replace('${PACKAGES// /|}', packages.split(' ').join('|')).replace(/\\\\/g, '\\'));
-  const runs = (file) => decide({ event: 'pull_request', changed: [file], paths: expanded }).run;
+test('blender-drift runs for Blender inputs only, not shared CI plumbing', () => {
   for (const file of [
-    'packages/library-process/src/parts.json',
-    'packages/library-process/assets/models/motor.glb',
+    'blender/parts/valve.py',
     'blender/parts/process/motor.py',
     'blender/parts/process/_common.py',
-    'docs/assets/process-catalog.md',
-    'packages/editor-2.5d-react/src/anim/animators.ts',
-    'packages/library-cloud/src/parts.json',
-  ]) assert.equal(runs(file), true, file);
-  assert.equal(runs('blender/parts/cloud/server.py'), false);
-  assert.equal(runs('docs/ROADMAP.md'), false);
-  assert.equal(runs('apps/studio/src/a.ts'), false);
+    'packages/library-cloud/assets/models/billboard.glb',
+    'packages/library-process/assets/models/motor.glb',
+    'packages/library-process/src/models.json',
+    'packages/editor-2.5d-react/assets/models/valve.glb',
+    'packages/editor-2.5d-react/scripts/build-parts.mjs',
+    'packages/editor-2.5d-react/src/models/valve-glb.test.ts',
+    '.github/workflows/blender-drift.yml',
+    'scripts/ci-scope.mjs',
+  ]) assert.equal(runs('blender-drift', file), true, file);
+  for (const file of ['.github/workflows/ci.yml', 'scripts/smoke-dist.mjs', 'package.json', 'packages/editor-2.5d-react/src/index.ts']) {
+    assert.equal(runs('blender-drift', file), false, file);
+  }
+  // The library-process rebuild check is in the workflow (blender-drift.yml).
+  assert.match(workflow('blender-drift.yml'), /working-directory: holodeck\/packages\/library-process\n\s+run: \|\n\s+pnpm install --frozen-lockfile\n\s+pnpm exec vitest run src\/process-glb\.test\.ts/);
 });
 
-test('blender-drift.yml rebuilds library-process when its scripts, GLBs or package change', () => {
-  const { paths } = scopePaths('blender-drift.yml', 'rebuild', 'Does this change touch Blender inputs?');
-  const runs = (file) => decide({ event: 'pull_request', changed: [file], paths, shared: false }).run;
-  for (const file of ['blender/parts/process/motor.py', 'blender/parts/process/_common.py', 'packages/library-process/assets/models/motor.glb', 'packages/library-process/src/models.json']) {
-    assert.equal(runs(file), true, file);
+test('the CLI runs when invoked through a symlinked path (it used to write no run= output: fail open)', () => {
+  // Node loads the module by its real path, argv[1] keeps the symlink (macOS /tmp → /private/tmp).
+  // Before the fix main() never ran, GITHUB_OUTPUT got no run=, and every scoped CI step skipped.
+  const dir = mkdtempSync(join(tmpdir(), 'ci-scope-link-'));
+  try {
+    const link = join(dir, 'scripts');
+    symlinkSync(dirname(SCRIPT), link);
+    const out = join(dir, 'out');
+    writeFileSync(out, '');
+    const r = spawnSync(process.execPath, [join(link, 'ci-scope.mjs'), '--event', 'workflow_dispatch', '--job', 'studio'], {
+      encoding: 'utf8',
+      env: { ...envWithoutGitLocation(), GITHUB_OUTPUT: out },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /ci-scope: run=true/);
+    assert.equal(readFileSync(out, 'utf8'), 'run=true\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  const yml = readFileSync(join(dirname(SCRIPT), '../.github/workflows/blender-drift.yml'), 'utf8');
-  assert.match(yml, /working-directory: holodeck\/packages\/library-process\n\s+run: \|\n\s+pnpm install --frozen-lockfile\n\s+pnpm exec vitest run src\/process-glb\.test\.ts/);
+});
+
+test('isEntryPoint compares canonical paths', () => {
+  const url = new URL(`file://${SCRIPT}`).href;
+  assert.equal(isEntryPoint(url, SCRIPT), true);
+  assert.equal(isEntryPoint(url, join(dirname(SCRIPT), 'ci-scope.test.mjs')), false);
+  assert.equal(isEntryPoint(url, undefined), false);
 });

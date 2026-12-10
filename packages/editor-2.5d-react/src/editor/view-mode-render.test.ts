@@ -289,11 +289,33 @@ describe.skipIf(!CHROMIUM)('view modes (iso | 2d | 3d)', () => {
         const cy = box0.y + box0.height / 2;
         await page.keyboard.press('KeyE');
         await animationFrames(page, 1);
-        await page.mouse.move(cx, cy);
-        await page.mouse.down();
-        await page.mouse.move(cx + 5, cy);
-        await page.mouse.move(cx + 10, cy);
-        await page.mouse.up();
+        // Freeze the page clock while the drag runs. The turn is wall-clock based (performance.now in
+        // OrbitRig's useFrame), and on boat's SwiftShader the five Playwright mouse round trips below
+        // outlasted the whole 0.45 s turn, so the drag landed after it and this check failed with a
+        // correct takeover (boat dev-check, holodeck#302). Frozen, the turn holds where it is on
+        // screen, which is exactly the mid-turn state this case is about, on any renderer speed.
+        const stillTurning = await page.evaluate(() => {
+          const w = window as unknown as { __realNow?: () => number };
+          const real = performance.now.bind(performance);
+          const at = real();
+          w.__realNow = real;
+          performance.now = () => at;
+          return document.querySelector('[data-view-mode]')?.getAttribute('data-render-state') !== 'ready';
+        });
+        expect(stillTurning, 'the E turn must still be running when the drag starts').toBe(true);
+        try {
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          await page.mouse.move(cx + 5, cy);
+          await page.mouse.move(cx + 10, cy);
+          await page.mouse.up();
+          await animationFrames(page, 2);
+        } finally {
+          await page.evaluate(() => {
+            const w = window as unknown as { __realNow?: () => number };
+            if (w.__realNow) performance.now = w.__realNow;
+          });
+        }
         await settle(page);
         const dragged = 10 * 0.008; // ORBIT_RAD_PER_PX
         // Not the destination (fails if the drag jumped), and the drag itself applied.

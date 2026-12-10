@@ -139,6 +139,9 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .pnpm-store/
 
+# Local check ladder output (scripts/dev-check.sh)
+.dev-check/
+
 # MCP playground bridge: url + agent token written by `pnpm playground` (apps/studio/bridge)
 .holodeck-mcp.json
 .holodeck-mcp.json.*.tmp
