@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout holodeck
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: holodeck
 
@@ -106,18 +106,18 @@ jobs:
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
         if: steps.scope.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: hyperdrive-technology/holodeck-sdk
           ref: ${{ steps.sdk.outputs.ref }}
           path: holodeck-sdk
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.scope.outputs.run == 'true'
         with:
           version: 12.16.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.scope.outputs.run == 'true'
         with:
           node-version-file: holodeck/.node-version
@@ -137,7 +137,7 @@ jobs:
       - name: Cache Blender ${{ env.BLENDER_VERSION }}
         if: steps.scope.outputs.run == 'true'
         id: blender-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .blender
           key: blender-v2-${{ env.BLENDER_VERSION }}-linux-x64-${{ env.BLENDER_SHA256 }}

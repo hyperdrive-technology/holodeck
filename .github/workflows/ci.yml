@@ -61,7 +61,7 @@ jobs:
       # SDK must be checked out as a sibling of this repo. Actions can only check
       # out inside $GITHUB_WORKSPACE, so both repos go into subfolders of it.
       - name: Checkout holodeck
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: holodeck
 
@@ -106,20 +106,20 @@ jobs:
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
         if: steps.scope.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: hyperdrive-technology/holodeck-sdk
           ref: ${{ steps.sdk.outputs.ref }}
           path: holodeck-sdk
 
       # pnpm 12 (every package pins it in packageManager; lockfiles are pnpm 12 format).
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.scope.outputs.run == 'true'
         with:
           version: 12.16.1
 
       # Node 26.14.0 (repo .node-version; every engines field is >=26.14.0).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.scope.outputs.run == 'true'
         with:
           node-version-file: holodeck/.node-version
@@ -168,7 +168,7 @@ jobs:
       # inspecting a CI run: artifacts/visual + artifacts/render (gitignored).
       - name: Upload render artifacts
         if: always() && steps.scope.outputs.run == 'true' && matrix.package == 'editor-2.5d-react'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: render-artifacts
           path: holodeck/packages/editor-2.5d-react/artifacts/
@@ -199,7 +199,7 @@ jobs:
       HOLODECK_SKIP_RENDER_TESTS: '1'
     steps:
       - name: Checkout holodeck
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: holodeck
 
@@ -249,18 +249,18 @@ jobs:
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
         if: steps.scope.outputs.packages != ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: hyperdrive-technology/holodeck-sdk
           ref: ${{ steps.sdk.outputs.ref }}
           path: holodeck-sdk
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.scope.outputs.packages != ''
         with:
           version: 12.16.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.scope.outputs.packages != ''
         with:
           node-version-file: holodeck/.node-version
@@ -325,7 +325,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout holodeck
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: holodeck
 
@@ -365,18 +365,18 @@ jobs:
 
       - name: Checkout holodeck-sdk (${{ steps.sdk.outputs.ref }})
         if: steps.scope.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: hyperdrive-technology/holodeck-sdk
           ref: ${{ steps.sdk.outputs.ref }}
           path: holodeck-sdk
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: steps.scope.outputs.run == 'true'
         with:
           version: 12.16.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.scope.outputs.run == 'true'
         with:
           node-version-file: holodeck/.node-version
@@ -473,7 +473,7 @@ jobs:
 
       - name: Upload e2e report
         if: failure() && steps.scope.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: studio-e2e
           path: |
