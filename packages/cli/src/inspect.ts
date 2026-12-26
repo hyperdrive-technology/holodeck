@@ -29,6 +29,12 @@ function sceneInfo(scene: SceneFile): string[] {
       return typeof type === 'string' ? [type] : [];
     }),
   );
+  // What the importer recorded about the source (cloud provider, region, ...).
+  const sourceFields = Object.values(metadata?.extensions ?? {}).flatMap((extension) =>
+    Object.entries((extension as Record<string, unknown> | null) ?? {}).flatMap(([key, value]) =>
+      typeof value === 'string' || typeof value === 'number' ? [`   ${key}: ${value}`] : [],
+    ),
+  );
   return [
     `   Name: ${metadata?.name ?? 'N/A'}`,
     `   Description: ${metadata?.description ?? 'N/A'}`,
@@ -36,6 +42,7 @@ function sceneInfo(scene: SceneFile): string[] {
     `   Created: ${metadata?.created ?? 'N/A'}`,
     `   Updated: ${metadata?.updated ?? 'N/A'}`,
     `   Tags: ${metadata?.tags?.join(', ') || 'None'}`,
+    ...sourceFields,
     `   Nodes: ${scene.scene.nodes.length}`,
     `   Edges: ${scene.scene.edges.length}`,
     '   Node Types:',
