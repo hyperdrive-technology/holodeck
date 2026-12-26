@@ -201,7 +201,8 @@ memory or the GPU. Licences and contracts cover the rest.
 
 ### 7.2 Runtime-agnostic
 
-A protected package executes **identically on the supervisor runtime and in the browser**: the same `.wasm` file,
+A protected package executes **identically on the supervisor runtime and in the browser** (there inside the §8
+iframe): the same `.wasm` file,
 unmodified, with no environment-specific code branches. For example, a function that acts on an alarm runs
 wherever the host chooses to call it, and also works outside a browser. That portability is a property of
 whatever is compiled; it is a bonus, not a reason to compile ordinary assets.
@@ -243,7 +244,12 @@ protected.
 
 ## 8. Sandboxing all user and marketplace code
 
-**Required (Dez).** No user or marketplace code is trusted. This supersedes the trusted-install assumption in
+**Required (Dez): iframe-first.** A sandboxed iframe is the execution environment for **all** user code and the
+security boundary. Regular JavaScript and TypeScript run in it by default. An author may also run WASM inside it,
+but that is never required. The only way out is an explicit, allowlisted `postMessage` API: no direct access to
+the parent page, storage, network or any other controller surface.
+
+No user or marketplace code is trusted. This supersedes the trusted-install assumption in
 PACKAGING.md §3.3 ("hosts treat them as trusted installs"), which should be updated when this is built. A package
 must not be able to reach anything outside its sandbox: not the host page, its storage, its session, or the rest of
 the controller.
@@ -252,7 +258,7 @@ the controller.
 |---|---|---|
 | Hyperdrive React component preview | iframe without `sandbox`, same origin, parent injects its React | sandboxed iframe (**security task, first**) |
 | Control screen Holodeck editor (custom components, animators, providers) | runs in the main page | same sandboxed iframe model |
-| Protected WASM packages | (not built) | restricted loader |
+| Protected WASM packages | (not built) | the same iframe in the browser; restricted loader everywhere |
 
 **Iframe rules**
 
@@ -262,15 +268,20 @@ the controller.
 - Restrictive CSP, starting from `default-src 'none'`, adding only the bundle's own script, style, image and blob
   sources. No `connect-src` by default.
 - The frame gets its own copy of React and the engine. Nothing is injected by reference from the parent.
-- The only channel is a versioned, schema-validated message bridge. The parent checks the sender, exposes the
+- The only channel is a versioned, schema-validated message bridge with an **allowlist of message types**;
+  anything unknown is dropped. The parent checks the sender, exposes the
   narrowest operations (scene load/save, bound values, requested writes) and authorises each one. A write to plant
   equipment is decided by the parent and host, never by the frame.
-- Providers that need the network (`permissions.network`) go through a parent-side proxy limited to the declared
-  origins, or a frame CSP limited to them. Secrets stay in the parent: the frame never receives them.
+- The frame has no network. Providers that need it (`permissions.network`) ask over the bridge, and a parent-side
+  proxy limits each request to the declared origins. Secrets stay in the parent: the frame never receives them.
 
 The editor canvas and the package code it renders therefore live together inside the frame; host chrome lives
 outside. This affects the engine API (today `ProcessEditor` takes a live registry and callbacks) and needs a
 bridge-friendly form. Engine built-ins can stay in-process only when no third-party code is loaded.
+
+**The supervisor runtime has no iframe.** The same rule applies there through the WASM loader: a module gets only
+the imports the host lists. Plain JS/TS packages run in the browser frame only; anything that must also run on the
+supervisor has to be compiled to WASM.
 
 **WASM loader rules** (in addition to §7): instantiate with an explicit import list and nothing ambient; accept only
 the ABI's exports and reject others; cap linear memory; bound execution (a terminable worker with a deadline in the
