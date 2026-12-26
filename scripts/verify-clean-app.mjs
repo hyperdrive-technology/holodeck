@@ -60,7 +60,7 @@ try {
   // --- the empty app -------------------------------------------------------------------------------
   mkdirSync(join(app, 'src'), { recursive: true });
   const alias = (short) => `npm:@hyperdrive-technology/holodeck-${short}@${version(short)}`;
-  const packages = ['sdk', 'editor-2.5d-react', 'editor-2d-react', 'viewer-3d-react', 'library-process'];
+  const packages = ['sdk', 'editor-2.5d-react', 'editor-2d-react', 'viewer-3d-react', 'library-process', 'cli'];
   writeFileSync(join(app, 'package.json'), JSON.stringify({
     name: 'holodeck-clean-app',
     private: true,
@@ -98,6 +98,11 @@ try {
   }
   const reacts = readdirSync(join(app, 'node_modules/.pnpm')).filter((d) => /^react@/.test(d));
   if (reacts.length !== 1) throw new Error(`expected one React, found ${reacts.join(', ')}`);
+
+  // The CLI as installed: its bin edits a document through the editor, then reads it back.
+  run('pnpm', ['exec', 'holodeck', 'edit', 'check.holodeck.json', '--new', '--ops', '[{"op":"add","part":"tank"}]'], app);
+  run('pnpm', ['exec', 'holodeck', 'validate', 'check.holodeck.json'], app);
+  if (!existsSync(join(app, 'node_modules/@holodeck/cli/dist/preview/index.html'))) throw new Error('the CLI has no preview page');
 
   run('pnpm', ['exec', 'tsc', '-p', '.'], app);
   run('pnpm', ['exec', 'vite', 'build'], app);
