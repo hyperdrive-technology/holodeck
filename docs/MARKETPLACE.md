@@ -292,6 +292,40 @@ hides source; it is not by itself authority control, which comes from what the h
 how built-in HyperDrive sets are treated (first-party, but sharing a frame with third-party code gives it their
 access).
 
+### 8.1 Authorising controller calls from the frame
+
+Each sandboxed frame reaches controllers only through an explicit **controller API** carried on the allowlisted
+message channel. Requirements:
+
+1. **Explicit grant.** A package may call controllers only because the user or host allowed that package to.
+2. **Not exfiltratable.** The frame has its own authorisation, but never holds it as a readable value. Frame code
+   sends method and arguments; the host bridge attaches the credential outside the frame, and no response, error
+   or log sent into the frame may contain it. The controller identifies the caller from the bridge's channel for
+   that frame, never from anything the frame claims about itself.
+3. **Short-lived and rolling.** Credentials rotate automatically on a short interval (minutes), so a captured one
+   is nearly useless. Revoking the grant or closing the frame ends it at once.
+4. **Least privilege.** Scoped to the controller API methods (and targets) the package **declared** and the user
+   approved. The controller enforces the scope; the bridge allowlist is a second check, not the only one. A new
+   version that asks for more needs a new approval. This needs a manifest field for declared controller methods.
+
+Issuing and rotation are done by the local controller or host, so none of this needs internet access.
+
+### 8.2 Authorisation transport: **open decision** (pending security review)
+
+| | A. Bearer token attached by the bridge | B. HttpOnly cookie for the controller API origin | C. Server-side session, opaque id |
+|---|---|---|---|
+| Frame can read it | No (never sent in) | No | No |
+| Host page script can read it | Yes, it is in bridge memory: a host XSS can copy it | **No** | The id yes, unless it is carried in an HttpOnly cookie |
+| What a stolen value gives | Its scopes until expiry, from anywhere (unless sender-bound) | Cannot be read; a host XSS can still *use* it | Its scopes until expiry or revocation; the server can bind and kill it |
+| Short-lived, rolling | Easy: short expiry plus refresh; revocation before expiry needs a deny list | `Set-Cookie` rotation; refresh races to handle | Easy: rotate the id, revoke instantly |
+| Least privilege per package | Good: scopes per token | **Poor:** cookies are per origin, not per package or frame; the bridge must pick and police scope | Good: scopes in the session record, one per frame |
+| Other costs | Signing keys on controllers | CSRF defences; awkward for non-browser hosts and several controllers | Session state on each controller |
+
+**Recommended default: C**, one session per package instance, its opaque id kept by the bridge (on the server side
+where the host has one). It gives per-package scope and immediate revocation, which matter most for operator
+writes. **Not decided:** a security review chooses, including whether the bridge itself can live server-side. A
+bridge running in the host page can protect the credential from the frame, not from a compromised host page.
+
 ## 9. Open questions
 
 1. Exactly which packages form the HyperDrive default set, and does brewery remain default-on once M1 is done?
