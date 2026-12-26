@@ -33,7 +33,21 @@ pnpm build
 
 The [CI workflow](.github/workflows/ci.yml) runs these checks separately for the three React packages and `flow-runtime` on pull requests and pushes to `main`, after installing and building the SDK. It sets `HOLODECK_SKIP_RENDER_TESTS=1` because hosted runners lack the GPU/WebGPU environment required by the render tests. CI does not run package lint scripts, Storybook, or a built-package import smoke test; built-package import and asset coverage is tracked in [#7](https://github.com/hyperdrive-technology/holodeck/issues/7).
 
-The root manifest is a legacy CLI scaffold, not an aggregate runner. `packages/cli` is also excluded from CI: its `src/index.ts` build entry is absent, its `package-lock.json` contains no resolved dependencies, and its SDK dependency targets the registry. Restoring the CLI requires its own setup and verification; its advertised commands are not the supported onboarding path.
+To run everything from the repository root (with `holodeck-sdk` beside it):
+
+```sh
+pnpm run check   # install, type-check, test, build and smoke every project; lists all failures at the end
+pnpm run build   # install and build only
+```
+
+Set `HOLODECK_CHROMIUM` to include the render tests and the Vite consumer check.
+
+## Releasing
+
+Packages are private. `pnpm run build && pnpm run release:pack` writes tarballs named
+`@hyperdrive-technology/holodeck-*` to `dist-release/`; `node scripts/verify-clean-app.mjs` installs and renders
+them in an empty React app through a loopback registry. Publication runs from the private `core` repository
+(`publish-holodeck.yml`) to GitHub Packages, never to public npm.
 
 ## Browser and model checks
 

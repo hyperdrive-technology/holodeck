@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/viewer-3d-react",
   "version": "0.1.0",
+  "private": true,
   "description": "3D React viewer for Holodeck scene files (R3F)",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -74,6 +75,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }

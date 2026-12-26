@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/assets-aws",
   "version": "0.1.0",
+  "private": true,
   "description": "Official AWS Architecture Icons on cloud archetypes: AWS services as data-only holodeck.iso parts",
   "type": "module",
   "main": "./dist/index.js",
@@ -65,6 +66,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }

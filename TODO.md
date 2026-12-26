@@ -234,7 +234,7 @@ This checklist predates the current milestones. Its status claims, priority orde
 
 ## 🔧 Development Commands
 
-See [CONTRIBUTING.md](CONTRIBUTING.md#checks-by-area). Packages install and build independently; root commands do not operate on all packages. The CLI is excluded from CI until its build and dependency setup are restored.
+See [CONTRIBUTING.md](CONTRIBUTING.md#checks-by-area). Packages install and build independently. `pnpm run check` at the repository root covers every package.
 
 ## 📝 Implementation Notes
 
