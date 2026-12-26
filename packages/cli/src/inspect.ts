@@ -1,10 +1,13 @@
 /** `validate` and `info` for the three kinds of input. */
 import { validateScene, type SceneFile } from '@holodeck/sdk';
-import { openDocumentStore } from './documents';
 import { importerFor, runImport, type Input } from './input';
+
+// The editor stack (part libraries, three) loads only when a document is involved.
+const documents = () => import('./documents');
 
 export async function problemsOf(input: Input, type?: string): Promise<{ kind: string; problems: string[] }> {
   if (input.kind === 'document') {
+    const { openDocumentStore } = await documents();
     const store = await openDocumentStore();
     return { kind: 'Holodeck document', problems: store.validateText(input.text) };
   }
@@ -53,6 +56,7 @@ function sceneInfo(scene: SceneFile): string[] {
 
 export async function infoLines(input: Input, type?: string): Promise<string[]> {
   if (input.kind === 'document') {
+    const { openDocumentStore } = await documents();
     const store = await openDocumentStore();
     const { document } = store.parse(input.text, input.path);
     return [
