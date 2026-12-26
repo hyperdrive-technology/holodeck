@@ -62,8 +62,7 @@ interface Marketplace {
   search(query: { text?: string; engine?: string; role?: string; cursor?: string }): Promise<Page<Listing>>;
   listing(id: string): Promise<Listing>;                 // description, licence, previews
   versions(id: string): Promise<VersionInfo[]>;          // version, engines, requires, integrity, signature, size, protected, yanked
-  download(id: string, version: string): Promise<Artifact>; // bytes (tarball or encrypted blob)
-  entitlement?(id: string, version: string): Promise<KeyGrant>; // protected assets only, §7
+  download(id: string, version: string): Promise<Artifact>; // bytes: tarball, or manifest + WASM module if protected (§7)
 }
 ```
 
@@ -71,7 +70,7 @@ Errors are typed and shared: `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `NO_MA
 `INTEGRITY_MISMATCH`, `RATE_LIMITED`.
 
 **Live service (production path).** HTTPS JSON API under `/v1`; OIDC sign-in (device flow for desktop), short-lived
-access tokens, per-org entitlements checked server-side on every `download` and `entitlement`; immutable version
+access tokens, per-org entitlements checked server-side on every `download`; immutable version
 artifacts in object storage behind signed URLs and a CDN; signed version index (so a compromised CDN cannot
 substitute content); yank/deprecate without deletion; publisher accounts and review; rate limits, audit log,
 malware and licence scanning. Tokens live in the host's secret store, never in documents, lock files or projects.
@@ -136,7 +135,8 @@ not assets, and are naturally offline-unavailable.
 ## 5. Copy-in versus versioned dependency
 
 *Open, with a leaning.* The repeatability and offline rules point to **copy-in with a pinned lock entry**: files
-are vendored into `holodeck_assets/`, the lock records version and integrity. The alternative (only a dependency
+are vendored into `holodeck_assets/` (a protected package as its manifest and `.wasm`, §7), the lock records version
+and integrity. The alternative (only a dependency
 entry, files fetched by a package manager into `node_modules` or a cache) is leaner but needs a warm cache or a
 registry for offline use, and does not exist for a browser-only editor.
 
@@ -160,36 +160,85 @@ marketplace must not require npm at runtime, and npm tokens must never ship in a
 marketplace. PACKAGING.md §8 already allows `{ "npm": … }` and `{ "tarball": …, "integrity": … }` references,
 so air-gapped sites can import a tarball and lock it the same way.
 
-## 7. Protected (vendor) assets: encrypted variant
+## 7. Protected (vendor) packages: WebAssembly
 
-A version may be flagged `protected`. It resolves and pins exactly like any other, but:
+**Decided (Dez).** A publisher may opt a package into protection. A protected package ships as a **compiled
+WebAssembly module** instead of JavaScript and loose asset files. The goal is closed-source but consumable: hidden
+and locked from the user, hard to reverse engineer, fully usable offline. It is not a claim of unbreakability.
 
-- installs as an **encrypted blob** (`holodeck_assets/acme.pumps.hdpack`) referenced by the lock
-  (`"protected": true`, integrity over the ciphertext, a key id, never a key);
-- is **decrypted in memory only**, by the asset loader, and served to the renderer through `assetUrl()` as
-  blob URLs or buffers; plaintext is never written to disk, logs, exports or caches;
-- does not appear as browsable source in the project file tree (at most one opaque entry, §8 Q4).
+**Opt-in only.** Everything else, including most user-authored assets and all ordinary libraries, stays plain
+JavaScript/TypeScript and loose files. Nothing is compiled to WASM unless the package is marked protected.
 
-**Limit that must be stated to vendors:** this deters casual copying; it is not DRM that defeats a determined
-reverse engineer. The machine that renders a model holds the plaintext and the key in memory, and a browser user
-can capture geometry, textures or code from dev tools or the GPU. A native host (OS keychain, hardware-backed
-keys, signed builds) raises the bar, a plain web editor much less. Do not promise more than that; contracts and
-licences carry the rest. Protected **code** packages are weaker still (the JS must be executed); the first version
-should protect data-only assets.
+### 7.1 Base scheme (no keys)
 
-**Backends.**
-- *Offline:* requires a key or licence grant cached at install time, wrapped to this user or device, with a stated
-  expiry policy. This is in direct tension with "pinned means fully offline": a revocable or expiring grant can
-  break an offline plant. *Open.*
-- *Static mock:* ships real encrypted fixtures with a published test key returned by the mock `entitlement()`, so
-  the decrypt path is exercised in CI with identical editor code. Test keys are rejected by production builds.
-- *Live service:* `entitlement()` checks the licence and returns a content key wrapped to the client's public key.
+```
+holodeck_assets/acme.pumps/
+  holodeck.package.json    readable: id, name, version, licence, engines, contributes, permissions, "protected": true
+  package.wasm             the package's logic and its asset bytes
+```
 
-**Open questions.** Key generation, storage, rotation, revocation and recovery; what export, project sharing, git
-and CI do (proposal to evaluate: the blob travels, the recipient needs their own entitlement, a missing one shows
-a placeholder, never a silent drop); encryption **per asset, per package version, or per catalog** (per version is
-the natural starting point: one leaked key exposes one version); whether built-in HyperDrive sets are ever
-protected; what a protected package may expose unencrypted for browsing (name, icon, preview).
+- The manifest stays readable so hosts can list, resolve and check the package without running it.
+- Logic is **compiled** to WASM from a language that compiles to it (Rust, AssemblyScript and similar). Running
+  JavaScript inside an interpreter compiled to WASM does not count: the source or bytecode travels in the binary
+  and can be lifted out, so original JavaScript must not be shipped that way.
+- Asset bytes (GLB, SVG, parameters) are stored **scrambled** in the module's data and decoded by the module on
+  request. This matters: plain WASM data segments can be dumped with ordinary tools, so merely embedding a GLB
+  protects nothing.
+- The host asks the module for contributions and asset bytes and serves them through `assetUrl()` as buffers or
+  blob URLs. Decoded bytes are never written to disk, logs, exports or caches.
+- **No runtime key and no rolling key.** The binary itself is the obfuscation. Nothing to distribute, rotate or
+  expire.
+- Pinned in `holodeck.lock.json` like any package: exact version, `"protected": true`, integrity over the `.wasm`
+  and the manifest. Same resolution flow, same copy-in, same `VERSION_CONFLICT` rules.
+
+React components and other UI code cannot be protected this way. A protected package supplies data and logic;
+the engine's own (public) components render it.
+
+**Limit that must be stated to vendors.** WASM raises the bar; it is not DRM. A determined attacker with a
+decompiler can still analyse the module, find the unscrambling code, or read decoded geometry and textures from
+memory or the GPU. Licences and contracts cover the rest.
+
+### 7.2 Runtime-agnostic
+
+A protected package executes **identically on the supervisor runtime and in the browser**: the same `.wasm` file,
+unmodified, with no environment-specific code branches. For example, a function that acts on an alarm runs
+wherever the host chooses to call it, and also works outside a browser. That portability is a property of
+whatever is compiled; it is a bonus, not a reason to compile ordinary assets.
+
+To keep it true: one small, versioned host ABI; no imports of DOM, filesystem, network, clock or random
+(the host passes time, state and data in as arguments); a conformance test that runs the same module in both
+hosts and compares outputs. A core WASM module with a plain ABI is preferred over the component model, which
+browsers do not load directly and would need a per-environment build step.
+
+### 7.3 Offline, mock, live
+
+- **Offline:** everything is in the project. No network, sign-in or licence check to open a pinned project.
+- **Static mock (dev and CI):** serves real `.wasm` fixtures built from a sample protected package, so loading,
+  scrambled assets and both execution hosts are tested with identical editor code.
+- **Live service:** authentication and entitlement gate the **download**; after that the package behaves offline.
+  Publishing a protected package means uploading the compiled module; the service needs no source.
+
+### 7.4 Optional key hardening (future add-on, not part of the base scheme)
+
+If a vendor needs more, the module's asset data could additionally be encrypted with a key held by the licence.
+Condition of acceptance: it must not break the offline guarantee. The key would be delivered at install, stored
+in the OS keychain (or with the project), never expire on a timer and never need a network to renew. A rolling
+key could change only at version boundaries, when the user is already online to download. Not to be built until
+there is a concrete demand.
+
+### 7.5 File tree, export and sharing
+
+Protected packages never appear as browsable source: the project file tree shows at most one opaque entry
+(see §8 Q4). Export and project sharing carry the `.wasm` and lock entry unchanged, so the recipient can use it
+offline. *Open:* whether licences permit that, or whether a host should enforce per-user or per-org use (that
+needs the §7.4 add-on and trades away simplicity).
+
+### 7.6 Still open for protected packages
+
+The ABI and its versioning; which source languages and build tool publishers get; the manifest change needed
+(today `entry` names a JavaScript module and unknown fields are errors, so this is a schema version bump);
+signing; resource limits for running vendor modules in the supervisor; whether built-in HyperDrive sets are ever
+protected.
 
 ## 8. Open questions
 
@@ -202,7 +251,7 @@ protected; what a protected package may expose unencrypted for browsing (name, i
    marketplace packages appear, or not appear? Options to discuss: hidden entirely (managed only in an Assets
    panel); one collapsed read-only node per package showing name, version and licence; fully browsable read-only
    files. What happens when a package's internal files should not be editable or browsable? Plain packages could
-   be read-only with fork-to-edit; protected packages can only be opaque (§7). Does search, export or MCP/agent
+   be read-only with fork-to-edit; protected packages are hidden or a single opaque entry, never browsable (§7). Does search, export or MCP/agent
    access follow the same visibility rule as the tree? (It should not be possible to read through them what the
    tree hides.) Dez's original remark about vendor packages was cut off; ask them what they meant.
 5. Where do the lock file and declarations live for a HyperDrive project versus a standalone Holodeck document
@@ -213,4 +262,4 @@ protected; what a protected package may expose unencrypted for browsing (name, i
 ## 9. Suggested build order (later)
 
 `Marketplace` interface and contract tests → static mock → resolver, lock file and integrity → one-click add UI →
-standalone/embedded built-in wiring → live service and auth → protected assets (after the key questions are answered).
+standalone/embedded built-in wiring → live service and auth → protected WASM packages (ABI first).
