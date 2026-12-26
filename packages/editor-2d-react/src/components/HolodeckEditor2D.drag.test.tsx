@@ -14,7 +14,7 @@
  *   reports every observed element once, with offsetWidth/Height stubbed.
  */
 import type { SceneFile, SceneNode } from '@holodeck/sdk';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HolodeckNodeMove } from '../types';
 import { HolodeckEditor2D } from './HolodeckEditor2D';
@@ -368,15 +368,33 @@ describe('fit view', () => {
     return (container.querySelector('.react-flow__viewport') as HTMLElement).style.transform;
   }
 
+  const nextFrame = () => new Promise((resolve) => window.requestAnimationFrame(resolve));
+
+  /**
+   * React Flow fits more than once on mount: as soon as the first node is
+   * measured, and again from `onInit` (a 1 ms timer, then an animation frame).
+   * A fixed sleep can end between the two. Wait for the fit of the whole graph,
+   * then run the pending timer and frames so no mount fit is left to fire.
+   */
+  async function settleInitialFit(container: HTMLElement, expected: string) {
+    await waitFor(() => expect(viewportTransform(container)).toBe(expected));
+    await act(async () => {
+      // Same delay as the onInit timer and registered after it, so it fires after it.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      await nextFrame(); // onInit's fitView
+      await nextFrame(); // React Flow applies a queued fit one frame later
+    });
+  }
+
   it('a drag and the controlled write-back do not refit; a structural change does', async () => {
     const onNodesMoved = vi.fn();
     const two = makeScene([sceneNode('a', 0, 0), sceneNode('b', 200, 0)]);
     const { container, rerender } = render(
       <HolodeckEditor2D scene={two} layout="manual" onNodesMoved={onNodesMoved} />,
     );
-    await flushFrames();
-    const fitted = viewportTransform(container);
-    expect(fitted).not.toBe('');
+    // Two 120x40 nodes at x = 0 and 200 span 320x40, centred in the 1000x800 pane at maxZoom.
+    const fitted = 'translate(300px,375px) scale(1.25)';
+    await settleInitialFit(container, fitted);
 
     drag(nodeEl(container, 'a'), 300, 300);
     await flushFrames();
@@ -396,7 +414,6 @@ describe('fit view', () => {
         onNodesMoved={onNodesMoved}
       />,
     );
-    await flushFrames();
-    expect(viewportTransform(container)).not.toBe(fitted);
+    await waitFor(() => expect(viewportTransform(container)).not.toBe(fitted));
   });
 });
