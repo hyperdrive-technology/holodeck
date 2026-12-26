@@ -81,8 +81,9 @@ check_studio() {
 run holodeck-sdk check_sdk
 for p in "${packages[@]}"; do run "packages/$p" check_package "$p"; done
 if [[ "$mode" == check ]]; then
-  run packages/mcp check_package mcp # private, never published
+  # Studio first: mcp bundles modules from apps/studio/src, which resolve from the studio's install.
   run apps/studio check_studio
+  run packages/mcp check_package mcp # private, never published
 fi
 
 if ((${#failed[@]})); then
