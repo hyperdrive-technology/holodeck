@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/provider-aws",
   "version": "0.1.0",
+  "private": true,
   "description": "aws.cloudwatch: live CloudWatch metrics, alarm states, metric/alarm history and resource discovery for Holodeck documents (AWS SDK v3 modular clients; browser and Node)",
   "type": "module",
   "main": "./dist/index.js",
@@ -71,6 +72,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }

@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/physics",
   "version": "0.1.0",
+  "private": true,
   "description": "Deterministic fixed-step rigid-body simulation (Rapier) for Holodeck discrete parts: conveyors, cartons, sensors",
   "type": "module",
   "main": "./dist/index.js",
@@ -92,6 +93,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }

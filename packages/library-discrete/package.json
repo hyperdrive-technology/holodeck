@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/library-discrete",
   "version": "0.1.0",
+  "private": true,
   "description": "Discrete-handling parts for holodeck.iso with Rapier physics: belt and roller conveyors, box spawner, despawner, photo-eye, blade stop",
   "type": "module",
   "main": "./dist/index.js",
@@ -82,6 +83,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }

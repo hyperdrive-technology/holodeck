@@ -1,6 +1,7 @@
 {
   "name": "@holodeck/provider-http",
   "version": "0.1.0",
+  "private": true,
   "description": "holodeck.http: generic JSON-over-HTTP provider for Holodeck documents (polling, Server-Sent Events, WebSocket; JSON-pointer / JSONPath-lite sources; optional writes)",
   "type": "module",
   "main": "./dist/index.js",
@@ -68,6 +69,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
   }
 }
