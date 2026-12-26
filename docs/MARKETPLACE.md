@@ -2,6 +2,24 @@
 
 **Status:** proposal, 2026-12-26. **Design only: nothing here is built.** Items marked *open* are undecided.
 
+## Standing security principle
+
+**All marketplace-sourced code is untrusted by default.** This applies to every asset type (plain JS/TS, WASM and
+protected packages) and to any other third-party code integrated into Holodeck. It overrides anything below that
+could be read otherwise.
+
+1. **Every package runs sandboxed.** The sandboxed iframe is the universal boundary (§8). Where there is no iframe
+   (the supervisor runtime), the restricted WASM loader is the boundary.
+2. **Authorisation follows token best practice:** short-lived, rolling, least-privilege and never exposed to
+   package code (§8.1).
+3. **Scope is per package:** only the controller API permissions it explicitly declared **and** the user explicitly
+   granted.
+4. **Nothing outside that scope,** even with a valid credential for other surfaces. The controller checks the
+   calling package's own grant on every request; authority held by the user, the host page or another package is
+   never lent to it.
+
+Which transport carries the authorisation is deliberately open pending a security review (§8.2).
+
 Builds on two existing contracts, and does not replace them:
 
 - holodeck-sdk `docs/PACKAGING.md`: `holodeck.package.v1` manifests, `HolodeckHost.installPackage`, ownership,
