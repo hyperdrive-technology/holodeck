@@ -5,7 +5,11 @@
 //
 //   pnpm run build && pnpm run release:pack && node scripts/verify-clean-app.mjs [screenshot.png]
 //
-// This is NOT a publication: the registry is this process's child, on 127.0.0.1, and deleted afterwards.
+// That is NOT a publication: the registry is this process's child, on 127.0.0.1, and deleted afterwards.
+// After publishing, repeat against the real private registry (nothing is published; NODE_AUTH_TOKEN
+// needs read:packages):
+//
+//   NODE_AUTH_TOKEN=… node scripts/verify-clean-app.mjs --published [screenshot.png]
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,37 +20,42 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sdk = resolve(process.env.HOLODECK_SDK_DIR ?? join(root, '../holodeck-sdk'));
-const screenshot = resolve(process.argv[2] ?? join(root, 'dist-release/clean-app.png'));
+const args = process.argv.slice(2);
+const published = args.includes('--published');
+const screenshot = resolve(args.find((a) => a !== '--published') ?? join(root, 'dist-release/clean-app.png'));
 const port = Number(process.env.VERIFY_PORT ?? 4873);
-const registry = `http://127.0.0.1:${port}`;
-const token = randomBytes(24).toString('hex');
+const registry = published ? 'https://npm.pkg.github.com' : `http://127.0.0.1:${port}`;
+const token = published ? process.env.NODE_AUTH_TOKEN : randomBytes(24).toString('hex');
+if (!token) throw new Error('--published needs NODE_AUTH_TOKEN (read:packages)');
 const work = mkdtempSync(join(tmpdir(), 'holodeck-clean-app-'));
 const app = join(work, 'app');
 const release = JSON.parse(readFileSync(join(root, 'dist-release/release.json'), 'utf8'));
 const version = (short) => release.find((p) => p.name.endsWith(`/holodeck-${short}`)).version;
 
-const npmrc = `@hyperdrive-technology:registry=${registry}\n//127.0.0.1:${port}/:_authToken=${token}\n`;
+const npmrc = `@hyperdrive-technology:registry=${registry}\n//${new URL(registry).host}/:_authToken=${token}\n`;
 const userconfig = join(work, 'publish.npmrc');
 writeFileSync(userconfig, npmrc);
 const run = (cmd, args, cwd, env = {}) =>
   execFileSync(cmd, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env }, timeout: 600_000 });
 
-const server = spawn(process.execPath, [join(root, 'scripts/verification-registry.mjs'), join(work, 'registry'), String(port)], {
+const server = published ? undefined : spawn(process.execPath, [join(root, 'scripts/verification-registry.mjs'), join(work, 'registry'), String(port)], {
   env: { ...process.env, VERIFY_TOKEN: token },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 let preview;
 try {
-  await new Promise((ok, fail) => {
-    server.stdout.once('data', ok);
-    server.once('exit', (code) => fail(new Error(`registry exited ${code}`)));
-  });
-  server.stdout.resume();
+  if (server) {
+    await new Promise((ok, fail) => {
+      server.stdout.once('data', ok);
+      server.once('exit', (code) => fail(new Error(`registry exited ${code}`)));
+    });
+    server.stdout.resume();
 
-  const denied = await fetch(`${registry}/@hyperdrive-technology%2fholodeck-sdk`);
-  if (denied.status !== 401) throw new Error(`anonymous read was not refused: ${denied.status}`);
-  run(process.execPath, [join(sdk, 'scripts/private-release.mjs'), 'publish', '--out', join(root, 'dist-release'),
-    '--registry', registry, '--yes'], root, { NPM_CONFIG_USERCONFIG: userconfig });
+    const denied = await fetch(`${registry}/@hyperdrive-technology%2fholodeck-sdk`);
+    if (denied.status !== 401) throw new Error(`anonymous read was not refused: ${denied.status}`);
+    run(process.execPath, [join(sdk, 'scripts/private-release.mjs'), 'publish', '--out', join(root, 'dist-release'),
+      '--registry', registry, '--yes'], root, { NPM_CONFIG_USERCONFIG: userconfig });
+  }
 
   // --- the empty app -------------------------------------------------------------------------------
   mkdirSync(join(app, 'src'), { recursive: true });
@@ -67,7 +76,7 @@ try {
   writeFileSync(join(app, 'pnpm-workspace.yaml'),
     "packages:\n  - .\nallowBuilds:\n  esbuild: true\nminimumReleaseAgeExclude:\n  - '@hyperdrive-technology/*'\n");
   writeFileSync(join(app, 'index.html'),
-    '<!doctype html><html><body style="margin:0"><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>');
+    '<!doctype html><html><head><link rel="icon" href="data:,"></head><body style="margin:0"><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>');
   writeFileSync(join(app, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true,
       noEmit: true, skipLibCheck: true, types: ['vite/client'], resolveJsonModule: true },
@@ -77,7 +86,9 @@ try {
   const sample = JSON.parse(readFileSync(join(root, 'apps/studio/samples/process-line.holodeck.json'), 'utf8'));
   writeFileSync(join(app, 'src/scene.json'), JSON.stringify(sample.body));
 
-  run('pnpm', ['install', '--prefer-offline', `--config.cache-dir=${join(work, 'cache')}`], app);
+  // A published check must not be satisfied by anything this machine cached from a loopback run.
+  const fresh = published ? [`--config.store-dir=${join(work, 'store')}`] : ['--prefer-offline'];
+  run('pnpm', ['install', ...fresh, `--config.cache-dir=${join(work, 'cache')}`], app);
 
   const lock = readFileSync(join(app, 'pnpm-lock.yaml'), 'utf8');
   if (/\b(file|link|workspace):/.test(lock)) throw new Error('the lockfile contains local links');
@@ -115,7 +126,10 @@ try {
     const glbs = new Map();
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-    page.on('response', (r) => r.url().endsWith('.glb') && glbs.set(r.url(), r.status()));
+    page.on('response', (r) => {
+      if (r.url().endsWith('.glb')) glbs.set(r.url(), r.status());
+      if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`);
+    });
     await page.goto(url);
     await page.waitForFunction(() => window.__rendered === true, null, { timeout: 180_000 }).catch((e) => {
       throw new Error(`editor never reported a render: ${errors.join(' | ') || e.message}`);
@@ -127,13 +141,13 @@ try {
     const bad = [...glbs].filter(([, status]) => status !== 200);
     if (!glbs.size || bad.length) throw new Error(`GLB assets: ${glbs.size} fetched, failures ${JSON.stringify(bad)}`);
     if (errors.length) throw new Error(`page errors: ${errors.join(' | ')}`);
-    console.log(`verify-clean-app OK (LOCAL VERIFICATION registry): ${glbs.size} GLB assets, screenshot ${screenshot}`);
+    console.log(`verify-clean-app OK (${published ? 'PUBLISHED packages from GitHub Packages' : 'LOCAL VERIFICATION registry'}): ${glbs.size} GLB assets, screenshot ${screenshot}`);
   } finally {
     await browser.close();
   }
 } finally {
   if (preview) process.kill(-preview.pid);
-  server.kill();
+  server?.kill();
   if (!process.env.VERIFY_KEEP) rmSync(work, { recursive: true, force: true });
   else console.log(`kept ${work}`);
 }
