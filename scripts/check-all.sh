@@ -26,30 +26,67 @@ packages=(physics editor-2.5d-react editor-2d-react viewer-3d-react flow-runtime
 
 build_in() { (cd "$1" && pnpm install --frozen-lockfile && pnpm build); }
 
-echo "== holodeck-sdk"
-build_in "$sdk"
-if [[ "$mode" == check ]]; then
-  (cd "$sdk" && pnpm type-check && pnpm exec vitest run && pnpm run smoke:dist && pnpm run validate:schema)
-  (cd "$root" && node --test "scripts/**/*.test.mjs")
-  (cd "$sdk/.." && node --test "scripts/**/*.test.mjs")
-fi
+# Every project runs even after a failure; the failures are listed at the end and fail the command.
+failed=()
+run() {
+  local name="$1" status
+  shift
+  echo "== $name"
+  set +e
+  (set -e; "$@")
+  status=$?
+  set -e
+  [[ $status -eq 0 ]] || failed+=("$name")
+}
 
-for p in "${packages[@]}" mcp; do
-  [[ "$mode" == build && "$p" == mcp ]] && continue # private, never published
-  echo "== packages/$p"
+check_sdk() {
+  build_in "$sdk"
+  [[ "$mode" == check ]] || return 0
+  cd "$sdk"
+  pnpm type-check
+  pnpm exec vitest run
+  pnpm run smoke:dist
+  pnpm run validate:schema
+  cd "$sdk/.." && node --test "scripts/**/*.test.mjs"
+  cd "$root" && node --test "scripts/**/*.test.mjs"
+}
+
+check_package() {
+  local p="$1"
   if [[ "$mode" == build ]]; then
     build_in "$root/packages/$p"
   elif [[ -z "${HOLODECK_CHROMIUM:-}" && "$p" == editor-2.5d-react ]]; then
     # ci-package.sh requires Chrome for check:vite-consumer; run its other steps here.
-    (cd "$root/packages/$p" && pnpm install --frozen-lockfile && pnpm type-check && pnpm exec vitest run &&
-      pnpm build && node ../../scripts/smoke-dist.mjs . && node --no-deprecation scripts/smoke-holodeck-package.mjs)
+    # Build first, so that dependents can still be checked when a test fails.
+    cd "$root/packages/$p"
+    pnpm install --frozen-lockfile
+    pnpm build
+    node ../../scripts/smoke-dist.mjs .
+    node --no-deprecation scripts/smoke-holodeck-package.mjs
+    pnpm type-check
+    pnpm exec vitest run
   else
     "$root/scripts/ci-package.sh" "$p"
   fi
-done
+}
 
+check_studio() {
+  cd "$root/apps/studio"
+  pnpm install --frozen-lockfile
+  pnpm type-check
+  pnpm exec vitest run
+  pnpm build
+}
+
+run holodeck-sdk check_sdk
+for p in "${packages[@]}"; do run "packages/$p" check_package "$p"; done
 if [[ "$mode" == check ]]; then
-  echo "== apps/studio"
-  (cd "$root/apps/studio" && pnpm install --frozen-lockfile && pnpm type-check && pnpm exec vitest run && pnpm build)
+  run packages/mcp check_package mcp # private, never published
+  run apps/studio check_studio
+fi
+
+if ((${#failed[@]})); then
+  echo "check-all: $mode FAILED: ${failed[*]}" >&2
+  exit 1
 fi
 echo "check-all: $mode OK"
