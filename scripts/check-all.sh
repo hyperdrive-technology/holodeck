@@ -7,7 +7,6 @@
 # Needs holodeck-sdk checked out beside this repository (or HOLODECK_SDK_DIR).
 # Runs serially, in dependency order. Render tests run only when HOLODECK_CHROMIUM
 # names a Chrome with WebGPU; otherwise they are skipped and that is printed.
-# packages/cli is excluded: it has no src/index.ts, so it cannot build.
 set -euo pipefail
 
 mode="${1:-check}"
@@ -22,7 +21,7 @@ fi
 
 # Dependency order: `file:` dependencies are copied at install time, so build before dependents install.
 packages=(physics editor-2.5d-react editor-2d-react viewer-3d-react flow-runtime provider-http provider-aws
-  library-cloud library-process library-discrete assets-aws)
+  library-cloud library-process library-discrete assets-aws cli)
 
 build_in() { (cd "$1" && pnpm install --frozen-lockfile && pnpm build); }
 

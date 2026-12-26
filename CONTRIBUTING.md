@@ -40,9 +40,7 @@ pnpm run check   # install, type-check, test, build and smoke every project; lis
 pnpm run build   # install and build only
 ```
 
-Set `HOLODECK_CHROMIUM` to include the render tests and the Vite consumer check. `packages/cli` is excluded
-from both and from CI: its `src/index.ts` build entry is absent, its `package-lock.json` contains no resolved
-dependencies, and its SDK dependency targets the registry. Restoring the CLI requires its own setup.
+Set `HOLODECK_CHROMIUM` to include the render tests and the Vite consumer check.
 
 ## Releasing
 
