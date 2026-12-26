@@ -1,6 +1,6 @@
 {
   "name": "@holodeck/editor-2d-react",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "2D React editor for Holodeck infrastructure diagrams",
   "main": "./dist/index.js",
