@@ -15,7 +15,7 @@ Current work:
 - Review fixes: [#8](https://github.com/hyperdrive-technology/holodeck/issues/8), [#9](https://github.com/hyperdrive-technology/holodeck/issues/9), and [#10](https://github.com/hyperdrive-technology/holodeck/issues/10) cover scene validation, editor state reset, and pipe rerouting.
 - [M2 — Holodeck standalone scene builder](https://github.com/hyperdrive-technology/holodeck/milestone/2) follows M1.
 
-The CLI is incomplete and excluded from CI: its build entry is missing, its lockfile is empty, and it still expects a registry SDK dependency. Start with a React package.
+The [CLI](packages/cli/README.md) imports, inspects, previews and edits scenes. It is built and tested by `pnpm run check`, not yet by a CI job.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ pnpm parts
 | [packages/flow-runtime](packages/flow-runtime) | `@holodeck/flow-runtime`: flow block contract, cyclic dataflow runtime and the `holodeck.flow.local` provider (no React) |
 | [packages/provider-http](packages/provider-http) | `@holodeck/provider-http`: the `holodeck.http` provider, live JSON over HTTP polling, SSE or WebSocket with pointer / JSONPath-lite sources and HTTP writes (no React) |
 | [packages/provider-aws](packages/provider-aws) | `@holodeck/provider-aws`: the `aws.cloudwatch` provider, live CloudWatch metrics and alarm states, history, metric browsing and resource discovery on the AWS SDK v3 modular clients (no React; browser and Node) |
-| [packages/cli](packages/cli) | `@holodeck/cli`: incomplete command-line tooling |
+| [packages/cli](packages/cli) | `@holodeck/cli`: the `holodeck` command (`generate`, `validate`, `info`, `dev`, `edit`) |
 | [blender](blender/README.md) | Python scripts that build fixed-shape equipment as GLB models |
 | [docs](docs) | Design notes and dated audits |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | Per-package type checks, tests, and builds |

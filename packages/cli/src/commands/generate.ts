@@ -1,136 +1,70 @@
-import chalk from 'chalk';
+import { writeFile } from 'node:fs/promises';
+import { basename, extname, resolve } from 'node:path';
 import { Command } from 'commander';
-import { readFile, writeFile } from 'fs/promises';
-import ora from 'ora';
-import { basename, extname, resolve } from 'path';
-import { discoverImporters } from '../utils/discovery';
+import type { ImporterConfig } from '@holodeck/sdk';
+import type { FoundImporter } from '../discovery';
+import { importerFor, readInput, runImport } from '../input';
 
-export const generateCommand = new Command('generate')
-  .description('Generate Holodeck scene from input file')
-  .argument('<input>', 'Input file path')
-  .option('-o, --output <output>', 'Output file path (default: <input>.holodeck.json)')
-  .option('-t, --type <type>', 'Force importer type (auto-detect by default)')
-  .option('-c, --config <config>', 'Configuration file or preset')
-  .option('--dry-run', 'Show what would be generated without writing files')
-  .option('--verbose', 'Enable verbose output')
-  .action(async (input, options) => {
-    const spinner = ora('Generating Holodeck scene...').start();
-
-    try {
-      const inputPath = resolve(input);
-      const outputPath = options.output || getDefaultOutputPath(inputPath);
-
-      if (options.verbose) {
-        spinner.info(`Input: ${inputPath}`);
-        spinner.info(`Output: ${outputPath}`);
-      }
-
-      // Read input file
-      spinner.text = 'Reading input file...';
-      const content = await readFile(inputPath, 'utf-8');
-
-      // Discover importers
-      spinner.text = 'Discovering importers...';
-      const importers = await discoverImporters();
-
-      if (importers.length === 0) {
-        spinner.fail('No importers found. Please install an importer package.');
-        process.exit(1);
-      }
-
-      // Find appropriate importer
-      let importer;
-      if (options.type) {
-        importer = importers.find(imp => imp.id === options.type);
-        if (!importer) {
-          spinner.fail(`Importer '${options.type}' not found.`);
-          process.exit(1);
-        }
-      } else {
-        // Auto-detect by file extension
-        const ext = extname(inputPath).toLowerCase();
-        importer = importers.find(imp =>
-          imp.supportedFormats.includes(ext) ||
-          imp.supportedFormats.includes('*')
-        );
-
-        if (!importer) {
-          spinner.fail(`No importer found for file extension '${ext}'.`);
-          spinner.info('Available importers:');
-          importers.forEach(imp => {
-            console.log(`  - ${imp.id}: ${imp.supportedFormats.join(', ')}`);
-          });
-          process.exit(1);
-        }
-      }
-
-      spinner.text = `Using importer: ${importer.name}`;
-
-      // Validate input
-      if (importer.validate) {
-        spinner.text = 'Validating input...';
-        const isValid = await importer.validate(content);
-        if (!isValid) {
-          spinner.fail('Input validation failed');
-          process.exit(1);
-        }
-      }
-
-      // Import
-      spinner.text = 'Converting to Holodeck format...';
-      const result = await importer.import(content, parseConfig(options.config));
-
-      if (result.errors && result.errors.length > 0) {
-        spinner.fail('Import failed with errors:');
-        result.errors.forEach(error => console.error(chalk.red(`  - ${error}`)));
-        process.exit(1);
-      }
-
-      if (result.warnings && result.warnings.length > 0) {
-        spinner.warn('Import completed with warnings:');
-        result.warnings.forEach(warning => console.warn(chalk.yellow(`  - ${warning}`)));
-      }
-
-      // Write output
-      if (options.dryRun) {
-        spinner.succeed('Dry run completed successfully');
-        console.log(chalk.gray('Scene preview:'));
-        console.log(JSON.stringify(result.scene, null, 2));
-      } else {
-        spinner.text = 'Writing output file...';
-        await writeFile(outputPath, JSON.stringify(result.scene, null, 2));
-
-        spinner.succeed(`Generated: ${outputPath}`);
-        console.log(chalk.gray(`  Nodes: ${result.scene.scene.nodes.length}`));
-        console.log(chalk.gray(`  Edges: ${result.scene.scene.edges.length}`));
-      }
-
-    } catch (error) {
-      spinner.fail('Generation failed');
-      console.error(chalk.red(error instanceof Error ? error.message : String(error)));
-      process.exit(1);
-    }
-  });
-
-function getDefaultOutputPath(inputPath: string): string {
-  const baseName = basename(inputPath, extname(inputPath));
-  return `${baseName}.holodeck.json`;
+export interface ConfigOptions {
+  config?: string;
+  preset?: string;
+  scale?: number;
+  center?: boolean;
 }
 
-function parseConfig(configOption?: string): any {
-  if (!configOption) {
-    return {};
-  }
-
-  // If it's a JSON string, parse it
-  if (configOption.startsWith('{')) {
+/** `--config` (JSON, or a preset name), then `--preset`, then the single-setting flags on top. */
+export function importConfig(found: FoundImporter, options: ConfigOptions): ImporterConfig {
+  let config: Record<string, unknown> = {};
+  const preset = (name: string) => {
+    const values = found.presets[name];
+    if (!values) throw new Error(`Unknown preset '${name}'. ${found.packageName} has: ${Object.keys(found.presets).join(', ') || '(none)'}`);
+    return values as Record<string, unknown>;
+  };
+  if (options.preset) config = { ...preset(options.preset) };
+  if (options.config?.startsWith('{')) {
     try {
-      return JSON.parse(configOption);
+      config = { ...config, ...JSON.parse(options.config) };
     } catch {
       throw new Error('Invalid JSON configuration');
     }
+  } else if (options.config) config = { ...preset(options.config), ...config };
+  if (options.scale !== undefined) {
+    if (!Number.isFinite(options.scale)) throw new Error('--scale must be a number');
+    config.scale = options.scale;
   }
+  if (options.center !== undefined) config.centerScene = options.center;
+  return config as ImporterConfig;
+}
 
-  // Otherwise, treat as preset name
-  return { preset: configOption };
+export function generateCommand(): Command {
+  return new Command('generate')
+    .description('Generate a Holodeck scene from an input file')
+    .argument('[input]', 'Input file path')
+    .option('-i, --input <input>', 'Input file path (instead of the argument)')
+    .option('-o, --output <output>', 'Output file path (default: <input>.holodeck.json)')
+    .option('-t, --type <type>', 'Force an importer (auto-detected by default)')
+    .option('-c, --config <config>', 'JSON configuration, or a preset name')
+    .option('-p, --preset <preset>', 'Configuration preset of the importer')
+    .option('--scale <scale>', 'Scale factor for positioning', Number)
+    .option('--center', 'Center the scene')
+    .option('--no-center', "Don't center the scene")
+    .option('--dry-run', 'Print the scene without writing it')
+    .option('--verbose', 'Verbose output')
+    .action(async (argument: string | undefined, options) => {
+      const input = options.input ?? argument;
+      if (!input) throw new Error('generate needs an input file (argument or --input)');
+      const source = await readInput(input);
+      const found = await importerFor(source.path, options.type);
+      const { scene, warnings } = await runImport(found, source.text, importConfig(found, options));
+      for (const warning of warnings) console.warn(`warning: ${warning}`);
+      const text = JSON.stringify(scene, null, 2);
+      if (options.dryRun) return void console.log(text);
+      const output = resolve(options.output ?? `${basename(source.path, extname(source.path))}.holodeck.json`);
+      if (output === source.path) throw new Error('refusing to overwrite the input file; pass --output');
+      await writeFile(output, text);
+      if (options.verbose) console.log(`Importer: ${found.importer.name} (${found.packageName})`);
+      console.log(`Generated: ${output}`);
+      console.log(`  Nodes: ${scene.scene.nodes.length}`);
+      console.log(`  Edges: ${scene.scene.edges.length}`);
+    });
 }

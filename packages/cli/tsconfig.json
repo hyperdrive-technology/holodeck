@@ -1,36 +1,37 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM"],
     "module": "ESNext",
-    "moduleResolution": "node",
-    "lib": ["ES2022", "DOM"],
-    "declaration": true,
-    "declarationMap": true,
-    "outDir": "./dist",
-    "rootDir": "./src",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
     "strict": true,
-    "noImplicitAny": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "noImplicitOverride": true,
-    "noPropertyAccessFromIndexSignature": false,
-    "allowUnusedLabels": false,
-    "allowUnreachableCode": false,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "esModuleInterop": true,
-    "allowSyntheticDefaultImports": true,
-    "resolveJsonModule": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
     "isolatedModules": true,
-    "noEmit": false,
-    "incremental": true,
-    "preserveWatchOutput": true,
-    "pretty": true
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node", "vite/client"],
+    /*
+     * The CLI bundles the editing modules of packages/mcp/src (which in turn bundle
+     * pure modules of apps/studio/src). Their bare imports must resolve from this
+     * package, not from those folders' node_modules. vite-shared.ts does the same
+     * for vitest.
+     */
+    "paths": {
+      "@holodeck/sdk": ["./node_modules/@holodeck/sdk"],
+      "@holodeck/editor-2.5d-react": ["./node_modules/@holodeck/editor-2.5d-react"],
+      "@holodeck/provider-http": ["./node_modules/@holodeck/provider-http"],
+      "@holodeck/provider-aws": ["./node_modules/@holodeck/provider-aws"],
+      "@holodeck/physics": ["./node_modules/@holodeck/physics"],
+      "@holodeck/physics/holodeck-package": ["./node_modules/@holodeck/physics/dist/holodeck-package"],
+      "@holodeck/library-cloud/holodeck-package": ["./node_modules/@holodeck/library-cloud/dist/holodeck-package"],
+      "@holodeck/library-process/holodeck-package": ["./node_modules/@holodeck/library-process/dist/holodeck-package"],
+      "@holodeck/library-discrete/holodeck-package": ["./node_modules/@holodeck/library-discrete/dist/holodeck-package"]
+    }
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.spec.ts"]
+  "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "tsup.config.ts"]
 }

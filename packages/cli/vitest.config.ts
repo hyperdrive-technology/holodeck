@@ -1,26 +1,22 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
+// Same as tsconfig.json `paths`: resolve the bundled MCP / studio sources' imports from this package.
+const fromHere = resolve(import.meta.dirname, 'src/index.ts');
+
 export default defineConfig({
+  plugins: [
+    {
+      name: 'resolve-shared-from-cli',
+      enforce: 'pre',
+      resolveId(id) {
+        return /^@holodeck\//.test(id) ? this.resolve(id, fromHere, { skipSelf: true }) : null;
+      },
+    },
+  ],
   test: {
     environment: 'node',
-    globals: true,
-    coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json', 'html'],
-      exclude: [
-        'node_modules/',
-        'dist/',
-        '**/*.test.ts',
-        '**/*.spec.ts',
-        'vitest.config.ts',
-      ],
-    },
-    testTimeout: 10000,
-    hookTimeout: 10000,
-  },
-  resolve: {
-    alias: {
-      '@holodeck/sdk': '../../../holodeck-sdk/ts/src/index.ts',
-    },
+    include: ['test/**/*.test.ts'],
+    testTimeout: 30_000,
   },
 });
