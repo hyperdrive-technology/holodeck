@@ -20,8 +20,9 @@ Builds on two existing contracts, and does not replace them:
 3. Failures leave the project unchanged (same all-or-nothing rule as `installPackage`): offline with nothing
    pinned, not authorised, integrity mismatch, `VERSION_CONFLICT`, missing requirement.
 
-Packages with code (React components, providers) are labelled as such and need confirmation before first install
-(PACKAGING.md §3.3). Data-only packages can be previewed without running third-party code.
+Packages with code (React components, animators, providers) are labelled as such and need confirmation before first
+install (PACKAGING.md §3.3). That confirmation is not a trust grant: all user and marketplace code runs sandboxed
+(§8). Data-only packages can be previewed without running third-party code.
 
 ## 2. HyperDrive-scoped defaults versus the brewery library
 
@@ -50,7 +51,7 @@ default); this is checkable in CI by inspecting the standalone bundle.
 **What is in the HyperDrive default set** is a list owned by HyperDrive (core), not by Holodeck. Proposed rule:
 *generic process libraries* (`holodeck.process` and what it `requires`) are HyperDrive defaults; *domain
 libraries* (brewery and future industries) are separate, broader catalog content, even though brewery is default-on
-today for the M1 demo. *Open:* see §8 Q1.
+today for the M1 demo. *Open:* see §9 Q1.
 
 ## 3. Marketplace service: one interface, two backends
 
@@ -229,7 +230,7 @@ there is a concrete demand.
 ### 7.5 File tree, export and sharing
 
 Protected packages never appear as browsable source: the project file tree shows at most one opaque entry
-(see §8 Q4). Export and project sharing carry the `.wasm` and lock entry unchanged, so the recipient can use it
+(see §9 Q4). Export and project sharing carry the `.wasm` and lock entry unchanged, so the recipient can use it
 offline. *Open:* whether licences permit that, or whether a host should enforce per-user or per-org use (that
 needs the §7.4 add-on and trades away simplicity).
 
@@ -240,7 +241,47 @@ The ABI and its versioning; which source languages and build tool publishers get
 signing; resource limits for running vendor modules in the supervisor; whether built-in HyperDrive sets are ever
 protected.
 
-## 8. Open questions
+## 8. Sandboxing all user and marketplace code
+
+**Required (Dez).** No user or marketplace code is trusted. This supersedes the trusted-install assumption in
+PACKAGING.md §3.3 ("hosts treat them as trusted installs"), which should be updated when this is built. A package
+must not be able to reach anything outside its sandbox: not the host page, its storage, its session, or the rest of
+the controller.
+
+| Surface | Today (core) | Required |
+|---|---|---|
+| Hyperdrive React component preview | iframe without `sandbox`, same origin, parent injects its React | sandboxed iframe (**security task, first**) |
+| Control screen Holodeck editor (custom components, animators, providers) | runs in the main page | same sandboxed iframe model |
+| Protected WASM packages | (not built) | restricted loader |
+
+**Iframe rules**
+
+- Separate origin from the app (an opaque origin, or a dedicated sandbox origin).
+- `sandbox="allow-scripts"` and **never** `allow-same-origin`: scripts run, same-origin access does not. No
+  top-navigation, popups, forms or downloads.
+- Restrictive CSP, starting from `default-src 'none'`, adding only the bundle's own script, style, image and blob
+  sources. No `connect-src` by default.
+- The frame gets its own copy of React and the engine. Nothing is injected by reference from the parent.
+- The only channel is a versioned, schema-validated message bridge. The parent checks the sender, exposes the
+  narrowest operations (scene load/save, bound values, requested writes) and authorises each one. A write to plant
+  equipment is decided by the parent and host, never by the frame.
+- Providers that need the network (`permissions.network`) go through a parent-side proxy limited to the declared
+  origins, or a frame CSP limited to them. Secrets stay in the parent: the frame never receives them.
+
+The editor canvas and the package code it renders therefore live together inside the frame; host chrome lives
+outside. This affects the engine API (today `ProcessEditor` takes a live registry and callbacks) and needs a
+bridge-friendly form. Engine built-ins can stay in-process only when no third-party code is loaded.
+
+**WASM loader rules** (in addition to §7): instantiate with an explicit import list and nothing ambient; accept only
+the ABI's exports and reject others; cap linear memory; bound execution (a terminable worker with a deadline in the
+browser, fuel or epoch limits on the supervisor); treat returned data as untrusted and validate it. Running as WASM
+hides source; it is not by itself authority control, which comes from what the host imports and accepts.
+
+**Open:** bridge protocol and performance for live animation; where `assetUrl()` resolves inside an opaque origin;
+how built-in HyperDrive sets are treated (first-party, but sharing a frame with third-party code gives it their
+access).
+
+## 9. Open questions
 
 1. Exactly which packages form the HyperDrive default set, and does brewery remain default-on once M1 is done?
 2. Are marketplace assets **packages, registry entries, or scene templates**? Proposal: the versioned unit is a
@@ -259,7 +300,8 @@ protected.
 6. Do ranges need upper bounds or pre-releases beyond the SDK's current subset?
 7. Signing: who signs (publisher, marketplace, both), and how is the trust store updated offline?
 
-## 9. Suggested build order (later)
+## 10. Suggested build order (later)
 
+Preview-iframe hardening (independent of the marketplace, core `.agents/TODO.md`) → sandbox frame and bridge →
 `Marketplace` interface and contract tests → static mock → resolver, lock file and integrity → one-click add UI →
 standalone/embedded built-in wiring → live service and auth → protected WASM packages (ABI first).
